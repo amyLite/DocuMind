@@ -37,3 +37,13 @@ jobs:
           for name in ("fastapi", "uvicorn", "paddleocr", "rapidocr", "pytesseract", "pytest", "reportlab"):
               assert find_spec(name) is None, name
           PY
+
+  offline-ocr:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e '.[dev,ocr]'
+      - run: python -m pytest -q tests/integration/test_ocr.py

@@ -3,7 +3,7 @@
 import re
 from decimal import Decimal
 
-from ...ingest.native import NativePage
+from ...ocr.page import SearchPage
 from ...schemas import Span
 
 LABELS = {
@@ -24,7 +24,7 @@ AMOUNT = re.compile(
 )
 
 
-def amount_spans(page: NativePage) -> dict[str, list[Span]]:
+def amount_spans(page: SearchPage) -> dict[str, list[Span]]:
     found = {}
     for name, label in LABELS.items():
         # Keep malformed amounts for review, but skip headings such as "Due date".

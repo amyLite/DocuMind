@@ -10,9 +10,16 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-dependencies = ["pydantic>=2.10,<3", "pdfplumber>=0.11.11,<0.12"]
+dependencies = [
+    "pydantic>=2.10,<3",
+    "pdfplumber>=0.11.11,<0.12",
+    "pypdfium2>=5.15.2,<6",
+    "Pillow>=12,<14",
+]
 
 [project.optional-dependencies]
+ocr = ["rapidocr==3.10.1", "onnxruntime==1.32.0"]
+paddle = ["rapidocr==3.10.1", "paddlepaddle==3.3.1"]
 dev = [
     "build>=1.2",
     "mypy>=1.13",
@@ -24,9 +31,13 @@ dev = [
 [tool.hatch.build.targets.wheel]
 packages = ["src/documind"]
 
+[tool.hatch.build.targets.wheel.force-include]
+"models/manifest.json" = "documind/ocr/manifest.json"
+
 [tool.hatch.build.targets.sdist]
 include = [
     "/src/documind",
+    "/models/manifest.json",
     "/benchmarks/*.py",
     "/benchmarks/*.csv",
     "/tests/unit",
@@ -53,3 +64,7 @@ select = ["E", "F", "I", "B", "UP"]
 python_version = "3.11"
 strict = true
 plugins = ["pydantic.mypy"]
+
+[[tool.mypy.overrides]]
+module = ["rapidocr.*", "onnxruntime.*", "cv2.*", "numpy.*", "reportlab.*"]
+ignore_missing_imports = true

@@ -1,23 +1,37 @@
-"""Local SDK entry point for digital PDF invoices."""
+"""Local SDK entry point. Load an OCR runtime only when selectable text is insufficient."""
 
 from collections.abc import Iterator
+from dataclasses import replace
 from importlib.metadata import version
 from os import PathLike
+from pathlib import Path
 from time import perf_counter
 from typing import Literal
 
-from .errors import InvalidDocumentError
+from .errors import EngineUnavailableError, InvalidDocumentError
 from .extract.invoice import extract_invoice
-from .ingest.native import NativePage, native_pages, read_pdf
-from .schemas import ScanResult
+from .ingest.native import NativePage, native_pages, read_document
+from .ingest.render import render
+from .ocr import load_engine
+from .ocr.base import OcrEngine
+from .ocr.page import OcrPage, SearchPage
+from .ocr.preprocess import prepare
+from .ocr.retry import retry_total
+from .schemas import BoundingBox, ScanResult
 from .validate.invoice import validate_invoice
 
 
 class DocumentScanner:
-    """Extract labeled English invoices locally without invoking OCR or a network service."""
+    """Scan local invoices. OCR is opt-in and model initialization is lazy."""
 
     def __init__(
-        self, *, offline: bool = True, max_pages: int = 10, max_bytes: int = 15_000_000
+        self,
+        *,
+        offline: bool = True,
+        max_pages: int = 10,
+        max_bytes: int = 15_000_000,
+        ocr: str | OcrEngine | None = None,
+        model_dir: str | Path | None = None,
     ) -> None:
         if offline is not True:
             raise ValueError("Only offline processing is supported")
@@ -27,6 +41,18 @@ class DocumentScanner:
             raise ValueError("max_bytes must be positive")
         self.max_pages = max_pages
         self.max_bytes = max_bytes
+        self._ocr = ocr
+        self._model_dir = Path(model_dir) if model_dir else None
+
+    def _engine(self, number: int) -> OcrEngine:
+        if self._ocr is None:
+            raise EngineUnavailableError(
+                f"Page {number} needs OCR. Configure DocumentScanner(ocr='tesseract') "
+                "or another installed offline engine."
+            )
+        if isinstance(self._ocr, str):
+            self._ocr = load_engine(self._ocr, self._model_dir)
+        return self._ocr
 
     def scan(
         self,
@@ -34,45 +60,94 @@ class DocumentScanner:
         *,
         document_type: Literal["auto", "invoice", "bank_statement"] = "auto",
         locale: str | None = None,
+        rotation: int | None = None,
     ) -> ScanResult:
-        """Read a path or PDF bytes. Completed scans always require review in M1."""
+        """Rotation overrides automatic orientation in clockwise degrees on OCR pages."""
         if document_type not in ("auto", "invoice"):
-            raise InvalidDocumentError("Only digital PDF invoices are supported")
+            raise InvalidDocumentError("Only invoices are supported")
         if locale not in (None, "en-US", "en-GB"):
             raise ValueError("Supported date locales are en-US and en-GB")
+        if rotation not in (None, 0, 90, 180, 270):
+            raise ValueError("Rotation must be 0, 90, 180 or 270 degrees")
         started = perf_counter()
-        data = read_pdf(source, self.max_bytes)
+        data = read_document(source, self.max_bytes)
+        is_pdf = data.startswith(b"%PDF-")
         loaded = perf_counter()
-        native_seconds = 0.0
+        times = {"read": (loaded - started) * 1000, "native": 0.0}
+        engines = {"pdfplumber": version("pdfplumber")} if is_pdf else {}
+        evidence: dict[int, tuple[float, dict[BoundingBox, float]]] = {}
 
-        def timed_pages() -> Iterator[NativePage]:
-            # Time only advances of the lazy iterator. Parsing a page and reading
-            # its text happen on next(), while label searches run during yield.
-            nonlocal native_seconds
+        def recognize(number: int, native: NativePage | None = None) -> OcrPage:
+            before = perf_counter()
+            engine = self._engine(number)
+            engines[engine.name] = engine.version
+            initialized = perf_counter()
+            region = native.body_region if native else None
+            image = render(data, number, region)
+            rendered = perf_counter()
+            corrected, transform = prepare(image, engine, rotation)
+            if region:
+                transform = replace(transform, region=region)
+            ready = perf_counter()
+            page = OcrPage(number, engine.recognize(corrected), transform, native)
+            evidence[number] = (transform.angle, page.scores)
+            for stage, elapsed in (
+                ("engine_setup", initialized - before),
+                ("render", rendered - initialized),
+                ("preprocess", ready - rendered),
+                ("ocr", perf_counter() - ready),
+            ):
+                times[stage] = times.get(stage, 0.0) + elapsed * 1000
+            return page
+
+        def routed_pages() -> Iterator[SearchPage]:
+            if not is_pdf:
+                yield recognize(1)
+                return
             before = perf_counter()
             for page in native_pages(data, self.max_pages):
-                native_seconds += perf_counter() - before
-                yield page
+                times["native"] += (perf_counter() - before) * 1000
+                if not page.text.strip():
+                    yield recognize(page.number)
+                elif page.body_region and self._ocr is not None:
+                    yield recognize(page.number, page)
+                else:
+                    yield page
                 before = perf_counter()
-            native_seconds += perf_counter() - before
+            times["native"] += (perf_counter() - before) * 1000
 
-        pages, fields = extract_invoice(timed_pages(), locale)
+        extracting = perf_counter()
+        pages, fields = extract_invoice(routed_pages(), locale)
         extracted = perf_counter()
+        times["extract"] = max(
+            0.0,
+            (extracted - extracting) * 1000
+            - sum(value for key, value in times.items() if key != "read"),
+        )
         checks, reasons = validate_invoice(fields)
-        validated = perf_counter()
+        times["validate"] = (perf_counter() - extracted) * 1000
+        total = fields["total"]
+        if total and total.source == "ocr":
+            angle, scores = evidence[total.page]
+            if (
+                total.value is None
+                or scores[total.bbox] < 0.85
+                or any(check.outcome == "fail" for check in checks)
+            ):
+                before = perf_counter()
+                fields["total"], check = retry_total(data, total, self._engine(total.page), angle)
+                checks += (check,)
+                if check.outcome != "pass":
+                    reasons += ("ocr_total_unresolved",)
+                times["retry"] = (perf_counter() - before) * 1000
         result = ScanResult(
             document_type="invoice",
             pages=pages,
             fields=fields,
             checks=checks,
             review_reasons=reasons,
-            engine_versions={"pdfplumber": version("pdfplumber")},
-            timings_ms={
-                "read": (loaded - started) * 1000,
-                "native": native_seconds * 1000,
-                "extract": (extracted - loaded - native_seconds) * 1000,
-                "validate": (validated - extracted) * 1000,
-            },
+            engine_versions=engines,
+            timings_ms=times,
         )
         result.timings_ms["total"] = (perf_counter() - started) * 1000
         return result

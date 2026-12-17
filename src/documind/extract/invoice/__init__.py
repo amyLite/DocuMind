@@ -4,7 +4,7 @@ import re
 from collections.abc import Iterable
 
 from ...errors import InvalidDocumentError
-from ...ingest.native import NativePage
+from ...ocr.page import SearchPage
 from ...schemas import Field, Page, Span
 from . import header, totals
 
@@ -21,13 +21,13 @@ def _normalize(key: str, span: Span, currency: str | None, locale: str | None) -
 
 
 def extract_invoice(
-    pages: Iterable[NativePage], locale: str | None
+    pages: Iterable[SearchPage], locale: str | None
 ) -> tuple[tuple[Page, ...], dict[str, Field | None]]:
     observations: dict[str, list[Span]] = {key: [] for key in (*header.LABELS, *totals.LABELS)}
     methods = []
     is_invoice = False
     for page in pages:
-        methods.append(Page(number=page.number, method="native"))
+        methods.append(Page(number=page.number, method=page.method))
         if re.search(r"^(?:bank|account) +statement\b", page.text, re.I | re.M):
             raise InvalidDocumentError("Bank statements are unsupported")
         if re.search(r"^(?:tax +)?invoice\b", page.text, re.I | re.M):

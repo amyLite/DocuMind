@@ -1,0 +1,63 @@
+{
+  "tesseract": {
+    "runtime": "tesseract 5.5.1",
+    "weights": "tessdata_fast eng + osd",
+    "license": "Apache-2.0",
+    "files": {
+      "eng.traineddata": {
+        "sha256": "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+        "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/eng.traineddata"
+      },
+      "osd.traineddata": {
+        "sha256": "9cf5d576fcc47564f11265841e5ca839001e7e6f38ff7f7aacf46d15a96b00ff",
+        "url": "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0/osd.traineddata"
+      }
+    }
+  },
+  "rapidocr": {
+    "runtime": "rapidocr 3.10.1 / onnxruntime 1.32.0",
+    "weights": "PP-OCRv6 small",
+    "license": "Apache-2.0",
+    "files": {
+      "PP-OCRv6_det_small.onnx": {
+        "sha256": "090f04abcd9d9a7498bc4ebf677e4cb9bdce1fe4197ddb7e529f1ef44e1ff94f",
+        "url": "https://pypi.org/project/rapidocr/3.10.1/"
+      },
+      "PP-OCRv6_rec_small.onnx": {
+        "sha256": "6f327246b50388f3c176ae304bd95767ea6dc0c9ae92153ef8cbe210b3c14884",
+        "url": "https://pypi.org/project/rapidocr/3.10.1/"
+      },
+      "ch_ppocr_mobile_v2.0_cls_mobile.onnx": {
+        "sha256": "e47acedf663230f8863ff1ab0e64dd2d82b838fceb5957146dab185a89d6215c",
+        "url": "https://pypi.org/project/rapidocr/3.10.1/"
+      }
+    }
+  },
+  "paddle": {
+    "runtime": "rapidocr 3.10.1 / paddlepaddle 3.3.1",
+    "weights": "PP-OCRv5 mobile / English recognition",
+    "license": "Apache-2.0",
+    "files": {
+      "det/inference.json": {
+        "sha256": "05feef1acb00aa4cd7362b15f7f501fc4f99d7b1fa73c1c871e0c7b1504b0f5c",
+        "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/paddle/PP-OCRv5/det/ch_PP-OCRv5_det_mobile/inference.json"
+      },
+      "det/inference.pdiparams": {
+        "sha256": "afa1820cb16c1fd0dad589d0f8b389139061c1ef6d68019685fd07be997dda5b",
+        "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/paddle/PP-OCRv5/det/ch_PP-OCRv5_det_mobile/inference.pdiparams"
+      },
+      "rec/inference.json": {
+        "sha256": "fd1b6ec722ea841a72d3ba43e527df1d1066d5d7808e0503ee3eec7265188753",
+        "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/paddle/PP-OCRv5/rec/en_PP-OCRv5_rec_mobile/inference.json"
+      },
+      "rec/inference.pdiparams": {
+        "sha256": "3ec8a97ed6cefe8568d3e2ee90bb193299b566a7661aa4fd52d224b96b59f66b",
+        "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/paddle/PP-OCRv5/rec/en_PP-OCRv5_rec_mobile/inference.pdiparams"
+      },
+      "rec/ppocrv5_en_dict.txt": {
+        "sha256": "e025a66d31f327ba0c232e03f407ae8d105e1e709e7ccb3f408aa778c24e70d6",
+        "url": "https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/v3.10.0/paddle/PP-OCRv5/rec/en_PP-OCRv5_rec_mobile/ppocrv5_en_dict.txt"
+      }
+    }
+  }
+}

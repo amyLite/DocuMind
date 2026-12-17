@@ -5,16 +5,17 @@ from collections.abc import Iterator
 from io import BytesIO
 from os import PathLike
 from pathlib import Path
+from typing import Literal
 
 import pdfplumber
 from pdfplumber.page import Page as PDFPage
 from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
 
-from ..errors import DocumentLimitError, EngineUnavailableError, InvalidDocumentError
-from ..schemas import Span
+from ..errors import DocumentLimitError, InvalidDocumentError
+from ..schemas import Coordinates, Span
 
 
-def read_pdf(source: str | PathLike[str] | bytes, max_bytes: int) -> bytes:
+def read_document(source: str | PathLike[str] | bytes, max_bytes: int) -> bytes:
     if isinstance(source, bytes):
         data = source
     else:
@@ -24,9 +25,9 @@ def read_pdf(source: str | PathLike[str] | bytes, max_bytes: int) -> bytes:
         except (OSError, ValueError, TypeError):
             raise InvalidDocumentError("Could not read the input file") from None
     if len(data) > max_bytes:
-        raise DocumentLimitError("PDF exceeds the byte limit")
-    if not data.startswith(b"%PDF-"):
-        raise InvalidDocumentError("Expected a PDF document")
+        raise DocumentLimitError("File exceeds the byte limit")
+    if not data.startswith((b"%PDF-", b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")):
+        raise InvalidDocumentError("Expected a PDF, PNG or JPEG document")
     return data
 
 
@@ -38,11 +39,23 @@ class NativePage:
         self.number = page.page_number
         if page.width <= 0 or page.height <= 0:
             raise InvalidDocumentError("Invalid PDF page dimensions")
+        self.method: Literal["native", "ocr", "mixed"] = "native"
         self.text = page.extract_text()
-        if not self.text.strip():
-            raise EngineUnavailableError(
-                f"Page {self.number} has no selectable text. OCR is unavailable."
-            )
+        # A large raster region can contain the entire body below a digital header.
+        images = [
+            img
+            for img in page.images
+            if img["width"] * img["height"] >= 0.15 * page.width * page.height
+        ]
+        self.body_region: Coordinates | None = None
+        if images:
+            left, top, _, _ = page.bbox
+            x0 = max(0.0, (min(img["x0"] for img in images) - left) / page.width)
+            y0 = max(0.0, (min(img["top"] for img in images) - top) / page.height)
+            x1 = min(1.0, (max(img["x1"] for img in images) - left) / page.width)
+            y1 = min(1.0, (max(img["bottom"] for img in images) - top) / page.height)
+            if x0 < x1 and y0 < y1:
+                self.body_region = (x0, y0, x1, y1)
 
     def find(self, pattern: str, group: int = 1) -> Iterator[Span]:
         page = self._page

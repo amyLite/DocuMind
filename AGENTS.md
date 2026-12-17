@@ -31,6 +31,10 @@ For M1, exercise the clean, paid and conflicting invoices without rendering or O
 Keep benchmark PDF sources independent of CSV annotations. Preserve layout-family
 splits and use only the development split for tuning. Ignore generated reports.
 
+For OCR changes, install the OCR extra, run the offline rotated-image test
+and compare installed engines with `python -m benchmarks.ocr --engines rapidocr`.
+Keep model installation separate from document processing.
+
 For packaging changes, install the wheel without extras in a fresh environment
 outside the checkout. Check dependencies and import the public SDK as in
 `.github/workflows/ci.yml`.

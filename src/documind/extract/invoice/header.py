@@ -3,7 +3,7 @@
 import re
 from datetime import date, datetime
 
-from ...ingest.native import NativePage
+from ...ocr.page import SearchPage
 from ...schemas import Span
 
 LABELS = {
@@ -14,7 +14,7 @@ LABELS = {
 }
 
 
-def header_spans(page: NativePage) -> dict[str, list[Span]]:
+def header_spans(page: SearchPage) -> dict[str, list[Span]]:
     found = {}
     for key, label in LABELS.items():
         value = r"[A-Z]{3}" if key == "currency" else r".+?"

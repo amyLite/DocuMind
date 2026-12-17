@@ -1,0 +1,30 @@
+"""Re-read one uncertain gross total. A retry never rewrites the original evidence."""
+
+from ..extract.invoice.totals import parse_amount
+from ..ingest.render import render
+from ..schemas import Check, Field, Span
+from .base import OcrEngine
+from .preprocess import rotate
+
+
+def retry_total(data: bytes, total: Field, engine: OcrEngine, angle: float) -> tuple[Field, Check]:
+    left, top, right, bottom = total.bbox
+    padding = 0.012
+    region = (
+        max(0.0, left - padding),
+        max(0.0, top - padding),
+        min(1.0, right + padding),
+        min(1.0, bottom + padding),
+    )
+    crop = rotate(render(data, total.page, region, dpi=400), angle)
+    words = engine.recognize(crop, single_line=True)
+    raw = " ".join(w.text for w in sorted(words, key=lambda w: w.box[0])).strip()
+    amount, code = parse_amount(raw)
+    if not raw:
+        return total, Check(id="ocr_total_retry", outcome="unknown")
+    if amount is not None and amount == total.value and (not code or code == total.currency):
+        return total, Check(id="ocr_total_retry", outcome="pass")
+    if raw != total.raw:
+        alternative = Span(raw=raw, page=total.page, bbox=region, source="ocr")
+        total = total.model_copy(update={"candidates": (*total.candidates, alternative)})
+    return total, Check(id="ocr_total_retry", outcome="fail" if amount is not None else "unknown")
