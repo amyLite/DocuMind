@@ -62,7 +62,7 @@ model weights and generated reports stay outside both archives. Review the
    [Environments](https://github.com/amyLite/DocuMind/settings/environments)
    create `pypi`, restrict deployments to `main` and configure release approval
    if appropriate. Keep release access limited to trusted maintainers.
-2. Sign in to the intended [PyPI account](https://pypi.org/account/publishing/).
+2. Sign in to the intended [PyPI account](https://pypi.org/manage/account/publishing/).
    Enable two-factor authentication and add a pending GitHub publisher using
    the exact values below. Enter the workflow filename without its directory.
 
