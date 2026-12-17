@@ -11,7 +11,7 @@ from pathlib import Path
 import psutil
 from fastapi import HTTPException, Request
 
-from documind import ScanResult
+from documind_extract import ScanResult
 
 TIMEOUT = 60
 MAX_RSS = 1_500_000_000

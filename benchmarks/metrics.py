@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any
 
-from documind import Field, ScanResult
+from documind_extract import Field, ScanResult
 
 from .manifest import CRITICAL, MONEY, Case
 
@@ -73,15 +73,17 @@ def score(
     )
 
 
-def summarize(scores: list[Score]) -> dict[str, Any]:
+def summarize(scores: list[Score], critical_keys: tuple[str, ...] = CRITICAL) -> dict[str, Any]:
     counts = Counter(s.status for s in scores)
     accepted = counts["accepted"]
-    wrong = sum(s.status == "accepted" and not all(s.fields[k] for k in CRITICAL) for s in scores)
+    wrong = sum(
+        s.status == "accepted" and not all(s.fields[k] for k in critical_keys) for s in scores
+    )
     fields = {}
     for key in sorted({k for s in scores for k in s.fields}):
         values = [s.fields[key] for s in scores if key in s.fields]
         fields[key] = accuracy(sum(values), len(values))
-    critical = [s.fields[k] for s in scores for k in CRITICAL]
+    critical = [s.fields[k] for s in scores for k in critical_keys]
     all_fields = [hit for s in scores for hit in s.fields.values()]
     expected = sum(s.expected_rows for s in scores)
     predicted = sum(s.predicted_rows for s in scores)

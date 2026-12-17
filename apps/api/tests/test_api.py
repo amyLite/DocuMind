@@ -13,7 +13,7 @@ from PIL import Image
 from reportlab.pdfgen.canvas import Canvas
 
 from apps.api import main, workers
-from documind import DocumentScanner, ScanResult
+from documind_extract import DocumentScanner, ScanResult
 
 
 @pytest.fixture

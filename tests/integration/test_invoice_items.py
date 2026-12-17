@@ -8,8 +8,8 @@ import pytest
 from PIL import Image
 from reportlab.pdfgen.canvas import Canvas
 
-from documind import DocumentScanner, ScanResult
-from documind.ocr.base import Word
+from documind_extract import DocumentScanner, ScanResult
+from documind_extract.ocr.base import Word
 
 
 def invoice(*pages):
@@ -356,7 +356,7 @@ def test_fee_total_is_separate_from_payments_and_balance(label):
 
 @pytest.mark.parametrize("label", ["Total Due", "Total Fee Due", "Fees Due", "Amount Due"])
 def test_due_only_difference_is_flagged_without_guessing_payment(label):
-    from documind import Edit, review_invoice
+    from documind_extract import Edit, review_invoice
 
     data = invoice(
         [
@@ -391,7 +391,7 @@ def test_discount_or_payment_can_explain_lower_due(adjustment):
 
 
 def test_part_columns_page_breaks_and_page_subtotal_corrections():
-    from documind import Edit, review_invoice
+    from documind_extract import Edit, review_invoice
 
     table = {
         25: "Line",

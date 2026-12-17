@@ -2,7 +2,7 @@ from decimal import Decimal
 
 import pytest
 
-from documind.extract.invoice.totals import parse_amount
+from documind_extract.extract.invoice.totals import parse_amount
 
 
 @pytest.mark.parametrize(

@@ -8,7 +8,7 @@ from ...ingest.geometry import rows
 from ...ocr.page import SearchPage
 from ...schemas import Field, Page, Span
 from ..classify import is_statement
-from . import details, header, totals
+from . import cargo, details, header, totals
 from .items import InvoiceTable, Item
 
 
@@ -62,6 +62,8 @@ def extract_invoice(
         layout = list(rows(page.table_words()))
         consumed = table.read(page, layout)
         extra, footer = details.discover(layout, consumed)
+        if re.search(r"\b(?:air waybill|AWB)\b", page.text, re.I):
+            cargo.discover(layout, extra)
         footers.extend(footer)
         for key, values in extra.items():
             observations.setdefault(key, []).extend(values)

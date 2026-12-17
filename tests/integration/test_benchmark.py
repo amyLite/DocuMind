@@ -9,7 +9,7 @@ import pytest
 from benchmarks.manifest import load_manifest
 from benchmarks.metrics import score, summarize
 from benchmarks.run import benchmark, percentiles
-from documind import DocumentScanner, Field, InvalidDocumentError
+from documind_extract import DocumentScanner, Field, InvalidDocumentError
 
 
 def test_corpus_integrity() -> None:

@@ -3,7 +3,7 @@
 Use [the development plan](docs/plan.md) as a roadmap. Work on the requested
 milestone only. Create directories as their features begin.
 
-- Keep the installable SDK in `src/documind/` and contract tests in `tests/unit/`.
+- Keep the installable SDK in `src/documind_extract/` and contract tests in `tests/unit/`.
   Keep web frameworks, databases and OCR runtimes out of the core dependencies.
 - Preserve original observations, one-based page numbers and normalized source boxes.
   Use Decimal for money and default to review until calibration is tested.
@@ -19,7 +19,7 @@ environment. Run from the checkout root.
 python -m pytest -q
 python -m ruff check .
 python -m ruff format --check .
-python -m mypy src/documind benchmarks
+python -m mypy src/documind_extract benchmarks
 python -m build
 python examples/invoice.py
 python -m benchmarks.run

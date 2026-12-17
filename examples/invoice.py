@@ -3,7 +3,7 @@
 import argparse
 from pathlib import Path
 
-from documind import DocumentScanner, DocuMindError
+from documind_extract import DocumentScanner, DocuMindError
 
 
 def main() -> None:

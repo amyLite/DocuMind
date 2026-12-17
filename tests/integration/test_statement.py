@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from reportlab.pdfgen.canvas import Canvas
 
-from documind import (
+from documind_extract import (
     DocumentScanner,
     Edit,
     InvalidDocumentError,

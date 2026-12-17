@@ -11,13 +11,14 @@ from typing import Any
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen.canvas import Canvas
 
-from documind import DocumentScanner, InvalidDocumentError
-from documind.extract.invoice.totals import parse_amount
-from documind.ingest.render import render
-from documind.ocr import load_engine
-from documind.ocr.models import metadata
+from documind_extract import DocumentScanner, InvalidDocumentError
+from documind_extract.extract.invoice.totals import parse_amount
+from documind_extract.ingest.render import render
+from documind_extract.ocr import load_engine
+from documind_extract.ocr.models import metadata
 
-from .manifest import ROOT, Case, load_manifest
+from .frozen import verify
+from .manifest import ROOT, Case
 from .metrics import score, summarize
 from .run import percentiles, revision
 
@@ -38,7 +39,7 @@ def rasterize(case: Case) -> bytes:
 
 
 def compare(names: list[str]) -> dict[str, Any]:
-    cases = [c for c in load_manifest() if c.split == "development"]
+    cases = [c for c in verify() if c.split == "development"]
     report: dict[str, Any] = {
         "raster_dpi": 200,
         "revision": revision(),

@@ -8,8 +8,8 @@ import pytest
 from PIL import Image
 from reportlab.pdfgen.canvas import Canvas
 
-from documind import DocumentScanner, ScanResult
-from documind.ocr.base import Word
+from documind_extract import DocumentScanner, ScanResult
+from documind_extract.ocr.base import Word
 
 
 def document(*pages):

@@ -223,3 +223,33 @@ test('review a statement across pages, correct an amount and export signed rows'
   await page.getByText('Reset', { exact: true }).click()
   await expect(page.getByText(/No mismatches found/)).toBeVisible()
 })
+
+test('cargo checks open the affected charge and recalculate after an edit', async ({ page }) => {
+  const buffer = execFileSync('python', [
+    '-c',
+    "import sys, runpy; sys.stdout.buffer.write(runpy.run_path('../../tests/integration/test_cargo.py')['cargo_invoice']())",
+  ])
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'cargo.pdf', mimeType: 'application/pdf', buffer })
+  const checks = page.getByRole('button', { name: 'Checks', exact: true })
+  await checks.click()
+  await expect(page.locator('.check.fail')).toHaveCount(7)
+  const calc = page.getByRole('group', { name: 'Mismatch calculation' })
+  await page.getByRole('button', { name: /Line 32 · Duplicate documentation/ }).click()
+  await expect(calc).toContainText('Already billed on page 1, line 12')
+  await expect(calc).toContainText('AED 0.00')
+  await expect(page.getByText('Page 3 of 3', { exact: true })).toBeVisible()
+  await checks.click()
+  await page.getByRole('button', { name: /Line 21 · Chargeable weight/ }).click()
+  await expect(calc).toContainText('AED 50.00')
+  await page.getByRole('button', { name: 'Use calculated amount' }).click()
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await expect(page.getByText('1 edited')).toBeVisible()
+  await checks.click()
+  await page.getByRole('button', { name: /Line 21 · Billed weight/ }).click()
+  await expect(calc).toContainText('20 kg')
+  await expect(page.getByLabel('Edit Quantity', { exact: true })).toHaveValue('30')
+  await page.getByRole('button', { name: 'Use calculated weight' }).click()
+  await expect(page.getByLabel('Edit Quantity', { exact: true })).toHaveValue('20')
+})

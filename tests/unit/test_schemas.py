@@ -5,7 +5,7 @@ from decimal import Decimal
 import pytest
 from pydantic import ValidationError
 
-from documind import SCHEMA_VERSION, Check, Field, Page, ScanResult, Span
+from documind_extract import SCHEMA_VERSION, Check, Field, Page, ScanResult, Span
 
 NATIVE = Page(number=1, method="native")
 BOX = (0.62, 0.81, 0.90, 0.85)

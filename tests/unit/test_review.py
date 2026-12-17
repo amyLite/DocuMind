@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from documind import DocumentScanner, Edit, review_invoice
+from documind_extract import DocumentScanner, Edit, review_invoice
 
 SAMPLES = Path(__file__).parents[1] / "fixtures/synthetic"
 

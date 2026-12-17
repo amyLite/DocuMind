@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from documind import Edit, Review, ScanResult, rapidocr_ready, review_document
+from documind_extract import Edit, Review, ScanResult, rapidocr_ready, review_document
 
 from . import workers
 

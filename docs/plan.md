@@ -95,7 +95,7 @@ documind/
   .github/workflows/
     ci.yml                      # wheel install, tests, lint and type checks
     benchmark.yml               # controlled runner, no private inputs
-  src/documind/
+  src/documind_extract/
     __init__.py                 # public exports
     scanner.py                  # DocumentScanner, orchestration and limits
     schemas.py                  # Page, Span, Field, Check, ScanResult
@@ -133,7 +133,7 @@ The API imports the public SDK. The web client consumes its OpenAPI schema. Extr
 > Freeze the contract before optimizing models. These are proposed interfaces for implementation. Package names and commands have yet to be published.
 
 ```
-from documind import DocumentScanner
+from documind_extract import DocumentScanner
 
 scanner = DocumentScanner(offline=True, max_pages=10)
 result = scanner.scan("invoice.pdf", document_type="invoice")
@@ -396,7 +396,7 @@ source .venv/bin/activate
 python -m pip install -e '.[dev]'
 python -m pytest -q
 python -m ruff check .
-python -m mypy src/documind
+python -m mypy src/documind_extract
 python -m build
 python examples/invoice.py
 ```

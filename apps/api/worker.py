@@ -3,7 +3,7 @@
 import logging
 import sys
 
-from documind import (
+from documind_extract import (
     DocumentLimitError,
     DocumentScanner,
     EngineUnavailableError,

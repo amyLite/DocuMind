@@ -51,9 +51,30 @@ function displayAmount(value: string, currency?: string | null) {
 const names: Record<string, string> = {
   invoice_sum: 'Invoice total',
   items_sum: 'Line items subtotal',
+  page_subtotals_sum: 'Combined shipment subtotals',
   payment_balance: 'Payment balance',
   calculated_balance: 'Calculated balance',
   net_sum: 'Net amount',
+}
+const cargoChecks: Record<string, string> = {
+  amount: 'Line amount',
+  chargeable_weight: 'Chargeable weight',
+  po_rate: 'PO rate',
+  duplicate_documentation: 'Duplicate documentation',
+  service_credit: 'Service credit',
+  quantity: 'Billed weight',
+  unit_price: 'Billed rate',
+}
+function checkName(check: string, items: Scan['line_items']) {
+  const match = /^item_(\d+)_(.+)$/.exec(check)
+  if (match) {
+    const row = items[Number(match[1]) - 1]
+    if (row?.air_waybill && cargoChecks[match[2]]) {
+      const line = row.line_number?.value ?? match[1]
+      return `Page ${row.air_waybill.page} · Line ${line} · ${cargoChecks[match[2]]}`
+    }
+  }
+  return names[check] ?? label(check)
 }
 const checkTarget = (check: string, items: Scan['line_items']) => {
   if (check === 'closing_balance' || check === 'transaction_count') return id(check)
@@ -63,6 +84,8 @@ const checkTarget = (check: string, items: Scan['line_items']) => {
   const item = /^item_(\d+)_/.exec(check)
   if (item) {
     const index = Number(item[1]) - 1
+    if (check.endsWith('_quantity')) return id('quantity', index)
+    if (check.endsWith('_unit_price')) return id('unit_price', index)
     const net = check.endsWith('_amount') && 'net_amount' in (items[index] ?? {})
     return id(net ? 'net_amount' : 'amount', index)
   }
@@ -70,6 +93,7 @@ const checkTarget = (check: string, items: Scan['line_items']) => {
     (
       {
         items_sum: 'subtotal',
+        page_subtotals_sum: 'subtotal',
         payment_balance: 'balance_due',
         calculated_balance: 'balance_due',
         net_sum: 'net_amount',
@@ -206,7 +230,15 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
     const calculation = open
       ? failures.find((failure) => failure.calculation && target(failure.id) === key)?.calculation
       : null
-    const count = c.key === 'transaction_count'
+    const weight = c.key === 'quantity' && c.row != null && rows[c.row].air_waybill
+    const metric =
+      c.key === 'transaction_count'
+        ? 'count'
+        : weight
+          ? 'weight'
+          : c.key === 'unit_price'
+            ? 'rate'
+            : 'amount'
     const changed = edits.some((e) => id(e.field, e.row) === key)
     const source = c.original
     const current = open ? spans[0] : undefined
@@ -275,8 +307,14 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
             {calculation && (
               <div className="calculation" role="group" aria-label="Mismatch calculation">
                 <div>
-                  <span>{count ? 'Calculated count' : 'Calculated amount'}</span>
-                  <strong>{displayAmount(calculation.expected, count ? null : currency)}</strong>
+                  <span>Calculated {metric}</span>
+                  <strong>
+                    {displayAmount(
+                      calculation.expected,
+                      metric === 'amount' || metric === 'rate' ? currency : null,
+                    )}
+                    {weight ? ' kg' : metric === 'rate' ? '/kg' : ''}
+                  </strong>
                 </div>
                 <div className="calculation-detail">
                   <span>{calculation.basis}</span>
@@ -293,7 +331,7 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
                     setError('')
                   }}
                 >
-                  {count ? 'Use calculated count' : 'Use calculated amount'}
+                  Use calculated {metric}
                 </button>
               </div>
             )}
@@ -436,7 +474,7 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
               <span>
                 <strong>
                   {issue
-                    ? (names[issue.id] ?? label(issue.id)) + ' mismatch'
+                    ? checkName(issue.id, scan.line_items) + ' mismatch'
                     : balanceGap
                       ? 'Charges and total due differ'
                       : problem(first) + ' ' + label(first.key).toLowerCase()}
@@ -539,7 +577,7 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
                         ) : (
                           <CircleHelp />
                         )}
-                        {names[c.id] ?? label(c.id)}
+                        {checkName(c.id, scan.line_items)}
                         <strong>{label(c.outcome)}</strong>
                       </button>
                     )

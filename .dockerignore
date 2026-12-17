@@ -1,8 +1,9 @@
 **
 !pyproject.toml
-!README.md
+!PYPI.md
 !LICENSE
-!src/documind/**/*.py
+!src/documind_extract/**/*.py
+!src/documind_extract/py.typed
 !apps/__init__.py
 !apps/api/*.py
 !apps/web/package*.json

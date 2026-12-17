@@ -6,7 +6,7 @@ from datetime import date, datetime
 from ...ocr.page import SearchPage
 from ...schemas import Span
 
-INVOICE_TITLE = r"(?:(?:tax|fee|sales|commercial) +)?invoice"
+INVOICE_TITLE = r"(?:(?:tax|fee|sales|commercial|air +cargo) +)?invoice"
 LABELS = {
     "invoice_id": r"invoice +(?:number|no\.?|id)|invoice *#",
     "supplier": (

@@ -9,16 +9,16 @@ import pytest
 from PIL import Image
 from reportlab.pdfgen.canvas import Canvas
 
-from documind import (
+from documind_extract import (
     DocumentLimitError,
     DocumentScanner,
     EngineUnavailableError,
     InvalidDocumentError,
     ScanResult,
 )
-from documind.ocr.base import Word
-from documind.ocr.models import verify
-from documind.ocr.preprocess import Transform
+from documind_extract.ocr.base import Word
+from documind_extract.ocr.models import verify
+from documind_extract.ocr.preprocess import Transform
 
 FIXTURES = Path(__file__).parents[1] / "fixtures/synthetic"
 
@@ -144,7 +144,7 @@ def test_model_verification_and_limits(tmp_path, monkeypatch):
         DocumentScanner().scan(picture())
     with pytest.raises(InvalidDocumentError):
         DocumentScanner(ocr=Stub()).scan(b"\xff\xd8\xffinvalid")
-    monkeypatch.setattr("documind.ingest.render.MAX_PIXELS", 500)
+    monkeypatch.setattr("documind_extract.ingest.render.MAX_PIXELS", 500)
     engine = Stub()
     with pytest.raises(DocumentLimitError):
         DocumentScanner(ocr=engine).scan(picture())

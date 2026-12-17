@@ -4,6 +4,7 @@ from decimal import ROUND_HALF_UP, Decimal, localcontext
 
 from ..extract.invoice.totals import PAGE_SUBTOTAL, decimal_places
 from ..schemas import Check
+from .cargo import CargoChecks
 from .common import Item, compare, money
 
 REQUIRED = ("invoice_id", "supplier", "issue_date", "currency", "total")
@@ -74,6 +75,7 @@ def _item_checks(
 ) -> list[Check]:
     checks = []
     quantum = Decimal(1).scaleb(-decimal_places(currency))
+    cargo = CargoChecks(fields, currency, quantum)
     amounts = []
     by_page: dict[int, list[Decimal | None]] = {}
     for index, row in enumerate(items, 1):
@@ -95,7 +97,9 @@ def _item_checks(
         unclear_tax = "tax" in row and "net_amount" not in row
         if unclear_tax:
             reasons.append(f"item_{index}_unclear_tax_basis")
-        if "quantity" in row or "unit_price" in row:
+        if rule := cargo.check(index, row, reasons):
+            checks.append(rule)
+        elif "quantity" in row or "unit_price" in row:
             quantity = row.get("quantity")
             price = money(row.get("unit_price"), currency)
             calculated = None
@@ -126,8 +130,12 @@ def _item_checks(
             page = next((cell.page for cell in row.values() if cell and cell.page), None)
         if page:
             by_page.setdefault(page, []).append(value)
+    page_totals: dict[int, Decimal] = {}
     for key, field in fields.items():
         if match := PAGE_SUBTOTAL.fullmatch(key):
+            printed = money(field, currency)
+            if printed is not None:
+                page_totals[int(match[1])] = printed
             printed_rows = by_page.get(int(match[1]), [])
             known = [value for value in printed_rows if value is not None]
             expected_sum = (
@@ -141,6 +149,18 @@ def _item_checks(
                     f"Sum of line items on page {match[1]}",
                 )
             )
+    # For itemized shipments reconcile each level once. A page arithmetic
+    # error must not also be reported as a separate combined-subtotal error.
+    if by_page and by_page.keys() == page_totals.keys() and all("air_waybill" in r for r in items):
+        checks.append(
+            compare(
+                "page_subtotals_sum",
+                money(fields.get("subtotal"), currency),
+                sum(page_totals.values(), Decimal(0)),
+                "Sum of printed shipment subtotals",
+            )
+        )
+        return checks
     item_total = sum(amounts, Decimal(0)) if len(amounts) == len(items) else None
     checks.append(
         compare(

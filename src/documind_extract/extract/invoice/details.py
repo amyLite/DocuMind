@@ -183,9 +183,16 @@ _ORDER_LABELS = {
 }
 
 
+def _grid_key(part: Part) -> str | None:
+    label = part.text.lower().rstrip(".:")
+    if re.fullmatch(r"bill to */ *account +[\w-]+", label):
+        return "customer"
+    return _GRID.get(label)
+
+
 def _grid_values(line: list[Part], following: list[Part], found: Observations) -> None:
     """Read parallel columns without treating adjacent headings as values."""
-    labels = [(p, _GRID.get(p.text.lower().rstrip(".:"))) for p in line]
+    labels = [(p, _grid_key(p)) for p in line]
     if sum(bool(key) for _, key in labels) < 2:
         return
     for part, key in labels:
@@ -203,7 +210,7 @@ def _grid_values(line: list[Part], following: list[Part], found: Observations) -
 
 def _contacts(line: list[Part], following: list[list[Part]], found: Observations) -> None:
     """Keep addresses, tax registrations and emails under their own party heading."""
-    parties = [(p, _GRID.get(p.text.lower().rstrip(".:"))) for p in line]
+    parties = [(p, _grid_key(p)) for p in line]
     parties = [(p, key) for p, key in parties if key in ("supplier", "customer", "ship_to")]
     if len(parties) < 2 or not following:
         return
@@ -248,8 +255,11 @@ def _title_id(line: list[Part], following: list[Part]) -> Span | None:
             right_gap = abs(title.words[-1].box[2] - value.words[-1].box[2])
             if min(abs(title.left - value.left), right_gap) > 0.035:
                 continue
-            if re.fullmatch(r"[A-Za-z]+[-/]?\d[\w/-]*", value.text):
-                return value.span()
+            match = re.fullmatch(
+                r"([A-Za-z]+[-/]?\d[\w/-]*)(?: +/ +page +\d+ +of +\d+)?", value.text, re.I
+            )
+            if match:
+                return value.span(0, match.end(1))
     return None
 
 

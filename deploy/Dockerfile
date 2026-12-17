@@ -1,6 +1,6 @@
 FROM python:3.11-slim AS api
 WORKDIR /app
-COPY pyproject.toml README.md LICENSE ./
+COPY pyproject.toml PYPI.md LICENSE ./
 COPY src/ src/
 COPY models/manifest.json models/manifest.json
 ARG EXTRAS=server

@@ -31,7 +31,7 @@ LABELS = {
         r"total(?! +(?:due|paid|tax|vat|fees?|amount +due)\b)"
         r"(?: +amount| +incl\.? +(?:VAT|tax))?"
     ),
-    "amount_paid": r"(?:(?:amount|total|(?:total +)?fees?) +)?paid|payments?",
+    "amount_paid": r"(?:(?:amount|total|(?:total +)?fees?) +)?paid|payments?(?: +received)?",
     "balance_due": (
         r"(?:balance|amount|total|total +amount|(?:total +)?fees?(?: +amount)?) +due|"
         r"due|remaining +balance"

@@ -10,7 +10,7 @@ from pdfplumber.page import Page as PDFPage
 from PIL import Image
 from reportlab.pdfgen.canvas import Canvas
 
-from documind import (
+from documind_extract import (
     DocumentLimitError,
     DocumentScanner,
     EngineUnavailableError,

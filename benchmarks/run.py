@@ -15,9 +15,10 @@ from pathlib import Path
 from time import perf_counter
 from typing import Any
 
-from documind import DocumentLimitError, DocumentScanner, InvalidDocumentError, ScanResult
+from documind_extract import DocumentLimitError, DocumentScanner, InvalidDocumentError, ScanResult
 
-from .manifest import ROOT, Case, dataset_hash, load_manifest
+from .frozen import verify
+from .manifest import ROOT, Case, dataset_hash
 from .metrics import Score, score, summarize
 
 
@@ -103,7 +104,7 @@ def benchmark(cases: list[Case], *, passes: int = 3, seed: int = 42) -> dict[str
             "cpu_threads": os.cpu_count(),
             "python": platform.python_version(),
             "pdfplumber": version("pdfplumber"),
-            "documind": version("documind"),
+            "documind-extract": version("documind-extract"),
         },
         "settings": {
             "passes": passes,
@@ -144,7 +145,7 @@ def main() -> None:
     args = parser.parse_args()
     if args.passes < 1:
         parser.error("--passes must be positive")
-    cases = [c for c in load_manifest() if args.split is None or c.split == args.split]
+    cases = [c for c in verify() if args.split is None or c.split == args.split]
     report = benchmark(cases, passes=args.passes, seed=args.seed)
     args.output.parent.mkdir(exist_ok=True, parents=True)
     args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")

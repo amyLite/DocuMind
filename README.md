@@ -4,6 +4,13 @@ DocuMind extracts data from English invoices and bank statements in PDFs,
 PNGs and JPEGs. It runs locally and returns JSON with the source text, page
 number and bounding box for each observed value.
 
+**M7 developer preview · 0.1.0a1** · [Benchmark results, limitations and installation checks](docs/release.md)
+
+The Python distribution is **`documind-extract`**, the import is
+**`documind_extract`** and the terminal command is **`documind`**.
+The [distribution named `documind`](https://pypi.org/project/documind/) belongs to a different project.
+Use the [SDK and CLI instructions](#sdk-and-cli) or [run the review app](#local-review-app).
+
 **Try the local review app** with a synthetic sample or your own file.
 Select a field to highlight its source, inspect a mismatch, and export your
 review as JSON or CSV. Every completed scan stays in review mode.
@@ -21,7 +28,7 @@ review as JSON or CSV. Every completed scan stays in review mode.
 
 ## Application workflow
 
-This diagram shows the **planned end-to-end application**. M6 returns JSON
+This diagram shows the **planned end-to-end application**. The preview returns JSON
 with `status: review` for both document types. Automatic acceptance is planned
 for a later release.
 
@@ -155,11 +162,21 @@ For example, changing a line amount can change both the page subtotal and
 the document subtotal. If a payment or credit could explain a difference
 and the document lacks enough evidence, DocuMind leaves the amount for review.
 
+For air cargo invoices, **Checks** links the printed line and page to the
+calculated amount. With one shipment per page, an air waybill column and
+explicit English PO terms, DocuMind can check the higher of gross and volume
+weight, per-kilogram freight, fuel and security rates, documentation billed
+once per waybill, and service credits. A duplicate points back to the first
+charge. Check the proposed amount, then correct any remaining weight or rate
+flags. The app recalculates shipment subtotals before the combined subtotal,
+tax and balance. These checks recognize specific printed clauses. They do
+not retrieve external contracts or infer missing rates.
+
 To inspect the same sample from the terminal, run this after [SDK setup](#run-locally).
 
 ```sh
 python - <<'PYTHON'
-from documind import DocumentScanner, Edit, review_document
+from documind_extract import DocumentScanner, Edit, review_document
 
 scan = DocumentScanner().scan("tests/fixtures/synthetic/conflict.pdf")
 check = next(c for c in scan.checks if c.id == "invoice_sum")
@@ -258,6 +275,41 @@ before building to include RapidOCR. The non-root service exposes only
 `127.0.0.1:8000`, uses a read-only root filesystem and a temporary memory-backed
 work directory. Stop it with `docker compose -f deploy/compose.yaml down`.
 Use `docker-compose` on systems with the standalone Compose binary.
+
+## SDK and CLI
+
+Use Python 3.11+ in a virtual environment. Install the developer preview from
+this checkout with `python -m pip install -e .` or add OCR with
+`python -m pip install -e '.[ocr]'`. After the first public release, the
+equivalent PyPI commands will be available.
+
+```sh
+python -m pip install --pre documind-extract
+# Optional local OCR
+python -m pip install --pre 'documind-extract[ocr]'
+```
+
+The SDK installation includes the CLI. These examples use synthetic documents
+from the checkout. Replace the paths with your own files as needed.
+
+```sh
+documind --version
+documind scan tests/fixtures/synthetic/clean.pdf --type invoice
+documind scan tests/fixtures/synthetic/statement.pdf --type bank_statement
+documind scan tests/fixtures/synthetic/rotated.png --ocr rapidocr
+python -m documind_extract scan --help
+```
+
+A completed scan prints JSON to stdout and returns exit code 0 even when
+human review is required. Check `status`, `review_reasons` and `checks`.
+Scan errors go to stderr and exit with code 1. Invalid options exit with code 2.
+
+**Migrating a local preview** · Create a fresh environment or check
+`python -m pip show documind` before uninstalling the earlier editable
+checkout. Only remove it if its editable location points to this repository.
+Reinstall the checkout, use `from documind_extract import DocumentScanner`
+and restart existing app processes. Schema 1.0 and saved scan JSON are unchanged.
+The browser app and benchmark tools still run from a checkout.
 
 ## Run locally
 
@@ -382,7 +434,7 @@ Add `--ocr rapidocr` for scanned pages with the OCR extra installed. Use
 `--locale en-GB` or `--locale en-US` when slash dates are ambiguous.
 
 ```python
-from documind import DocumentScanner, Edit, review_document
+from documind_extract import DocumentScanner, Edit, review_document
 
 result = DocumentScanner().scan("tests/fixtures/synthetic/statement.pdf")
 for row in result.transactions:
@@ -432,7 +484,7 @@ curl -fsS -F file=@tests/fixtures/synthetic/statement.pdf -F document_type=bank_
 ```
 
 These synthetic examples have [separate expected values](tests/fixtures/synthetic/statements.json).
-The invoice benchmark measures invoices only. Unlabeled tables, missing pages,
+The [release benchmark](#release-benchmark) scores all three statements separately. Unlabeled tables, missing pages,
 detached signs and ambiguous dates can require manual checks. Missing transactions
 can escape detection if their amounts cancel and no independent count is printed.
 Credit cards, loans and combined accounts are outside the supported layouts.
@@ -444,7 +496,7 @@ directly. Replace the sample path with `examples/invoice.pdf` for a local file.
 
 ```sh
 python - <<'PY'
-from documind import DocumentScanner
+from documind_extract import DocumentScanner
 
 result = DocumentScanner(ocr="rapidocr").scan("tests/fixtures/synthetic/paid.pdf")
 for key, field in result.fields.items():
@@ -493,7 +545,7 @@ Run this example from the project root. Replace the sample path with
 
 ```sh
 python - <<'PY'
-from documind import DocumentScanner
+from documind_extract import DocumentScanner
 
 result = DocumentScanner(ocr="rapidocr").scan("tests/fixtures/synthetic/binding.pdf")
 for row in result.line_items:
@@ -534,7 +586,7 @@ and `retry` in `timings_ms`. Raw OCR scores do not set field confidence.
 ### Use the Python SDK
 
 ```python
-from documind import DocumentScanner
+from documind_extract import DocumentScanner
 
 scanner = DocumentScanner(offline=True, max_pages=10, ocr="rapidocr")
 result = scanner.scan("tests/fixtures/synthetic/rotated.png", document_type="invoice")
@@ -637,8 +689,8 @@ its local orientation model. OpenCV enables selective deskew.
 ```sh
 tesseract --version
 python -m pip install -e '.[dev,ocr,paddle]'
-python -m documind.ocr.install tesseract
-python -m documind.ocr.install paddle
+python -m documind_extract.ocr.install tesseract
+python -m documind_extract.ocr.install paddle
 python -m benchmarks.ocr
 ```
 
@@ -700,7 +752,7 @@ python -m benchmarks.run
 ```
 
 The terminal shows document outcomes, field accuracy, row matches, warm p95
-latency and the report path. For example, an M4 run on 20 synthetic
+latency and the report path. The M7 run on 20 synthetic
 invoices produced these counts. Timing varies by machine.
 
 ```text
@@ -709,7 +761,7 @@ all_fields: 146/148 (98.6%)
 Rows: 28/28 correct, 28 predicted
 ```
 
-M2 predicted no rows on this set. In a separate M4 RapidOCR run on the 12
+In the M7 RapidOCR run on the 12
 rasterized development invoices, 15 of 15 annotated rows and 60 of 60
 critical fields matched. These counts describe the synthetic fixtures only.
 The benchmark scores the annotated fields and rows. Separate
@@ -780,8 +832,24 @@ still have selectable text and do not measure OCR performance.
   document's elapsed time by its page count. The SDK measures reading, native
   text loading, extraction, validation and total time separately.
 
-The manual GitHub Actions benchmark produces a downloadable report. Compare
-timing on consistent hardware. Release performance testing remains separate.
+## Release benchmark
+
+Run from the repository root on macOS or Linux. Each benchmark verifies the
+[30 frozen inputs](benchmarks/evaluation-v1.json) before scoring. The release
+run measures invoices and statements separately. Add `--ocr` to include 12
+rasterized development invoices. Each run replaces `benchmarks/reports/release.json`.
+
+```sh
+python -m pip install -e '.[dev,ocr]'
+python -m benchmarks.frozen
+python -m benchmarks.release --ocr
+```
+
+For a native-only run, install `.[dev]` and run `python -m benchmarks.release`.
+Open the report in your editor or use `python -m json.tool benchmarks/reports/release.json | less`.
+The [M7 report](docs/release.md) explains the counts, timing protocol, known
+misses and offline wheel checks. The manual GitHub Actions benchmark saves both
+`latest.json` and `release.json`. Compare speed only on consistent hardware.
 
 ## Development
 
@@ -792,12 +860,16 @@ python -m pip install -e '.[dev]'
 python -m pytest -q
 python -m ruff check .
 python -m ruff format --check .
-python -m mypy src/documind benchmarks
+python -m mypy src/documind_extract benchmarks
 python -m build
 python examples/invoice.py
 python examples/statement.py
 python -m benchmarks.run
 ```
+
+See the [PyPI release guide](docs/publishing.md) for distribution checks and publishing.
+See [Contributing](CONTRIBUTING.md) before regenerating frozen inputs. Report
+security issues [privately](SECURITY.md).
 
 Rebuild the original three PDFs with `python tests/fixtures/synthetic/generate.py`
 and the additional 17 with `python tests/fixtures/synthetic/generate_benchmark.py`.

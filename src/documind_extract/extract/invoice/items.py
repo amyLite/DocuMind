@@ -42,6 +42,7 @@ _HEADINGS = {
         "extended price",
     ),
     "line_number": ("#", "no", "s/no", "sr no", "line", "line no"),
+    "air_waybill": ("air waybill", "awb", "awb no", "awb number"),
     "part_number": ("part no", "part number", "part #", "p/n"),
     "term": ("term", "period"),
     "sku": ("sku", "item code", "code"),
@@ -93,6 +94,14 @@ def _columns(row: list[Token]) -> list[Column]:
         columns[i] = Column("amount", columns[i].left, columns[i].right)
         keys[i] = "amount"
     if "description" not in keys or "amount" not in keys or len(keys) != len(set(keys)):
+        return []
+    # A sentence such as "Service credits reduce the amount due" contains
+    # two valid labels but has no column break between them.
+    if (
+        keys == ["description", "amount"]
+        and len(row) > 2
+        and not any(b.box[0] - a.box[2] > 0.035 for a, b in zip(row, row[1:], strict=False))
+    ):
         return []
     return columns
 
