@@ -97,11 +97,42 @@ npm --prefix apps/web run build
 python -m apps.api
 ```
 
-Open [DocuMind on localhost](http://127.0.0.1:8000). For future runs, activate
-the environment and run `python -m apps.api`. Stop it with Ctrl+C. Installation
-requires internet access. The compiled client, fonts and PDF viewer run locally.
+Installation requires internet access. The compiled client, fonts and PDF
+viewer run locally. **Open the URL printed in the terminal.**
 For selectable-text PDFs only, install `.[server]`. The UI reports when the
 optional RapidOCR runtime or verified assets are unavailable.
+
+### Start the app again
+
+From the DocuMind folder, run these two commands in a new terminal.
+
+```sh
+source .venv/bin/activate
+python -m apps.api
+```
+
+The launcher uses the first free port from 8000 through 8010 on `127.0.0.1`.
+If other apps already use 8000 and 8001, you may see this message.
+
+```text
+Open DocuMind at http://127.0.0.1:8002
+```
+
+Keep the terminal open while reviewing invoices. Press Ctrl+C to stop the server.
+
+### If the address is already in use
+
+If you see `[Errno 48] address already in use` or a busy-port message, run
+`python -m apps.api` without `--port` to enable automatic selection. If all
+11 ports are busy, choose a free port outside that range.
+
+```sh
+python -m apps.api --port 8765
+```
+
+With `--port`, DocuMind uses only the requested port and exits if it is busy.
+Automatic selection applies to the Python launcher. Docker Compose uses the
+host port configured in [deploy/compose.yaml](deploy/compose.yaml).
 
 ### Try the review flow
 
@@ -126,15 +157,17 @@ Human review never changes the SDK's machine status to `accepted`.
 
 ### Local HTTP API
 
-The app and API share one loopback origin. See the
-[OpenAPI document](http://127.0.0.1:8000/openapi.json) while the server runs.
-Regenerate the schema and rebuild the web client after API contract changes.
+The app and API share the same local address. In a second terminal, set
+`DOCUMIND_URL` to the URL printed by the launcher, without a trailing slash.
+Append `/openapi.json` to that URL to view the OpenAPI document. Regenerate
+the schema and rebuild the web client after API contract changes.
 
 ```sh
-curl -fsS http://127.0.0.1:8000/health/live
-curl -fsS http://127.0.0.1:8000/health/ready
+DOCUMIND_URL=http://127.0.0.1:8002
+curl -fsS "$DOCUMIND_URL/health/live"
+curl -fsS "$DOCUMIND_URL/health/ready"
 curl -fsS -F file=@tests/fixtures/synthetic/conflict.pdf -F document_type=invoice \
-  http://127.0.0.1:8000/v1/scan
+  "$DOCUMIND_URL/v1/scan"
 ```
 
 `POST /v1/scan` accepts one multipart file, optional `document_type` (`auto`
