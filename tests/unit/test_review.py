@@ -30,3 +30,20 @@ def test_fill_missing_without_fabricating_boxes():
     assert reviewed.status == "review" and "uncalibrated_policy" in reviewed.review_reasons
     with pytest.raises(ValueError):
         review_invoice(result, [edit, edit])
+
+
+def test_calculated_amount_tracks_edits_and_reset_without_changing_source():
+    original = DocumentScanner().scan(SAMPLES / "conflict.pdf")
+    initial = original.checks[0].calculation
+    assert initial.expected == "1050.00"
+    assert initial.difference == "-800.00"
+    assert initial.basis == "Subtotal + tax"
+    changed = review_invoice(original, [Edit(field="tax", value="40.01")])
+    assert changed.checks[0].calculation.expected == "1040.01"
+    assert changed.checks[0].calculation.difference == "-809.99"
+    applied = review_invoice(original, [Edit(field="total", value=initial.expected)])
+    assert applied.checks[0].outcome == "pass"
+    assert applied.checks[0].calculation is None
+    assert applied.corrections[0].before == "1850.00"
+    assert original.fields["total"].value == Decimal("1850.00")
+    assert review_invoice(original, []).checks[0].calculation == initial

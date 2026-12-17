@@ -372,6 +372,7 @@ def test_due_only_difference_is_flagged_without_guessing_payment(label):
     assert result.fields["balance_due"].value == Decimal("1450")
     assert checks(result)["items_sum"] == "pass"
     assert checks(result)["payment_balance"] == "unknown"
+    assert all(c.calculation is None for c in result.checks)
     assert "unexplained_balance_difference" in result.review_reasons
     fixed = review_invoice(result, [Edit(field="balance_due", value="1550.00")])
     assert "unexplained_balance_difference" not in fixed.review_reasons
@@ -387,3 +388,109 @@ def test_discount_or_payment_can_explain_lower_due(adjustment):
     assert "unexplained_balance_difference" not in result.review_reasons
     if adjustment.startswith("Paid"):
         assert checks(result)["calculated_balance"] == "pass"
+
+
+def test_part_columns_page_breaks_and_page_subtotal_corrections():
+    from documind import Edit, review_invoice
+
+    table = {
+        25: "Line",
+        75: "Part No.",
+        165: "Description",
+        310: "Qty",
+        365: "UOM",
+        420: "Unit price",
+        520: "Amount",
+    }
+    data = invoice(
+        [
+            (700, table),
+            (
+                670,
+                {
+                    25: "01",
+                    75: "G-124",
+                    165: "Pots",
+                    310: "5",
+                    365: "EA",
+                    420: "2.00",
+                    520: "10.00",
+                },
+            ),
+            (620, {25: "Page 1 subtotal", 520: "10.00"}),
+            (585, {25: "Order details", 350: "Cumulative subtotal / USD"}),
+            (550, {25: "Buyer reference B-10", 520: "10.00"}),
+            (35, {150: "Continued on page 2"}),
+        ],
+        [
+            (770, {25: "Invoice date", 480: "Currency"}),
+            (750, {25: "2026-01-23", 480: "USD"}),
+            (700, table),
+            (
+                670,
+                {
+                    25: "02",
+                    75: "G-124",
+                    165: "Pots",
+                    310: "5",
+                    365: "EA",
+                    420: "2.00",
+                    520: "12.00",
+                },
+            ),
+            (620, {25: "Page 2 subtotal", 520: "10.00"}),
+            (590, {25: "Remittance details", 330: "Subtotal, pages 1-2", 520: "20.00"}),
+            (565, {25: "Payment method Transfer", 330: "VAT (5%)", 520: "1.00"}),
+            (540, {25: "Prepared by Test", 330: "Invoice total", 520: "22.00"}),
+            (515, {330: "Balance due (USD)", 520: "22.00"}),
+        ],
+    )
+    scan = DocumentScanner().scan(data)
+    first, second = scan.line_items
+    assert first["line_number"].value == "01" and second["line_number"].value == "02"
+    assert first["part_number"].value == second["part_number"].value == "G-124"
+    assert first["part_number"].bbox[0] > first["line_number"].bbox[2]
+    assert second["part_number"].page == 2
+    assert scan.fields["page_2_subtotal"].value == Decimal("10")
+    assert scan.fields["page_2_subtotal"].page == 2
+    assert scan.fields["subtotal"].value == Decimal("20")
+    assert scan.fields["total"].value == Decimal("22")
+    assert scan.fields["tax_rate"].value == "5%"
+    assert checks(scan)["page_1_subtotal"] == "pass"
+    assert {c.id: c.calculation.expected for c in scan.checks if c.calculation} == {
+        "item_2_amount": "10.00",
+        "page_2_subtotal": "12.00",
+        "items_sum": "22.00",
+        "invoice_sum": "21.00",
+    }
+    assert {c.id for c in scan.checks if c.outcome == "fail"} == {
+        "item_2_amount",
+        "page_2_subtotal",
+        "items_sum",
+        "invoice_sum",
+    }
+    fixed = review_invoice(scan, [Edit(field="amount", row=1, value="10.00")])
+    assert checks(fixed)["page_2_subtotal"] == "pass"
+    assert checks(fixed)["items_sum"] == "pass"
+    assert checks(fixed)["invoice_sum"] == "fail"
+    assert scan.line_items[1]["amount"].value == Decimal("12")
+    assert (
+        checks(review_invoice(scan, [Edit(field="page_2_subtotal", value="12.00")]))[
+            "page_2_subtotal"
+        ]
+        == "pass"
+    )
+    with pytest.raises(ValueError):
+        review_invoice(scan, [Edit(field="page_2_subtotal", value="unknown")])
+
+
+@pytest.mark.parametrize("gross", [True, False])
+def test_payment_suggestion_solves_for_the_remaining_balance(gross):
+    lines = ["Subtotal USD 100.00", "VAT 5.00", "Paid 20.00", "Total due 80.00"]
+    if gross:
+        lines.append("Invoice total 105.00")
+    result = DocumentScanner().scan(invoice(summary(*lines)))
+    (failed,) = [check for check in result.checks if check.outcome == "fail"]
+    assert failed.id == ("payment_balance" if gross else "calculated_balance")
+    assert failed.calculation.expected == "85.00"
+    assert failed.calculation.difference == "5.00"

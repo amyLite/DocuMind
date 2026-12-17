@@ -1,27 +1,29 @@
 # DocuMind
 
-DocuMind extracts headers, line items and totals from English invoices in PDFs,
+DocuMind extracts data from English invoices and bank statements in PDFs,
 PNGs and JPEGs. It runs locally and returns JSON with the source text, page
 number and bounding box for each observed value.
 
-**M5 adds a local invoice review app.** Upload a file, select a field to
-highlight its source, apply corrections and download JSON or CSV.
+**Try the local review app** with a synthetic sample or your own file.
+Select a field to highlight its source, inspect a mismatch, and export your
+review as JSON or CSV. Every completed scan stays in review mode.
 
-Individual charges such as
-tuition and book fees appear in `line_items` when their table is recognized.
-DocuMind checks the amounts against printed subtotals, discounts, fees and tax.
-It also discovers labeled details such as student IDs, meter numbers and
-patient references, and flags conflicting supplier names.
+| Try this sample | What to look for |
+|---|---|
+| **Total mismatch** | Compare the printed invoice total with the calculated amount and try a correction. |
+| **Line items** | Inspect individual charges and their source locations. |
+| **Multiple pages** | Trace the gross total, payment and remaining balance across pages. |
+| **Bank statement** | Review signed transactions and running balances in the two-page M6 sample. |
 
-[Application workflow](#application-workflow) · [Local review app](#local-review-app) · [SDK setup](#run-locally) · [Scan a file](#scan-your-own-file) ·
-[Line items](#inspect-line-items) · [Check OCR usage](#check-which-pages-used-ocr) · [OCR benchmark](#compare-ocr-engines) ·
-[Digital benchmark](#digital-pdf-benchmark) · [Development plan](docs/plan.md)
+[Local review app](#local-review-app) · [Review a mismatch](#review-a-mismatch) · [SDK setup](#run-locally) · [Scan a file](#scan-your-own-file) ·
+[Bank statements](#bank-statements) · [Line items](#inspect-line-items) · [Check OCR usage](#check-which-pages-used-ocr) ·
+[OCR benchmark](#compare-ocr-engines) · [Digital benchmark](#digital-pdf-benchmark) · [Development plan](docs/plan.md)
 
 ## Application workflow
 
-This diagram shows the **planned end-to-end application**. Today, M5 returns
-JSON with `status: review` for every completed scan. Bank statements and automatic
-acceptance are planned for later releases.
+This diagram shows the **planned end-to-end application**. M6 returns JSON
+with `status: review` for both document types. Automatic acceptance is planned
+for a later release.
 
 ```mermaid
 flowchart TD
@@ -118,7 +120,7 @@ If other apps already use 8000 and 8001, you may see this message.
 Open DocuMind at http://127.0.0.1:8002
 ```
 
-Keep the terminal open while reviewing invoices. Press Ctrl+C to stop the server.
+Keep the terminal open while reviewing documents. Press Ctrl+C to stop the server.
 
 ### If the address is already in use
 
@@ -134,26 +136,63 @@ With `--port`, DocuMind uses only the requested port and exits if it is busy.
 Automatic selection applies to the Python launcher. Docker Compose uses the
 host port configured in [deploy/compose.yaml](deploy/compose.yaml).
 
-### Try the review flow
+### Review a mismatch
 
-1. Choose **Total mismatch** or upload one PDF, PNG or JPEG. **Help** includes
-   a date format setting for ambiguous slash dates.
-2. Select **Invoice total mismatch**. The left pane highlights the printed AED
-   1,850.00. Check the source at a different zoom or use the page arrows.
-3. Enter `1050.00` and click **Apply**. The synthetic invoice's AED 1,000.00
-   subtotal and AED 50.00 tax now reconcile. **Checks** shows the result.
-   Select the edited field and choose **Reset** to restore the original.
-4. **Export** downloads draft JSON unless you confirm human review. JSON
-   contains the original scan, effective values, checks and corrections.
-   **Line items CSV** is available for invoices with rows. The CSV retains
-   original cell values, signed numbers and correction details, and escapes
-   formula-like text. Try the **Line items** sample to see it.
-5. **Clear** discards the in-memory session and releases the preview.
-   Exports already downloaded remain on your device.
+1. Open the **Total mismatch** sample and select **Invoice total mismatch**.
+   DocuMind highlights the printed AED 1,850.00 on the left.
+2. The field editor shows **Calculated amount** of **AED 1,050.00**.
+   The AED 1,000.00 subtotal plus AED 50.00 tax comes to AED 800.00 less
+   than the printed total.
+3. Choose **Use calculated amount** to fill the editor. Check the source
+   before choosing **Apply**. You can also type a value or select **Cancel**.
+4. Open **Checks** to see the updated result. To undo the correction, reopen
+   the field and select **Reset**.
 
-Use Tab or arrow keys to navigate field buttons, Enter to edit or apply, and
-Escape to close an editor. An applied edit clears prior review confirmation.
-Human review never changes the SDK's machine status to `accepted`.
+On your own document, open a flagged value from **Fields**, **Line items**,
+**Transactions** or **Checks**. When several checks fail, start with the
+individual rows. Applying a correction recalculates the related suggestions.
+For example, changing a line amount can change both the page subtotal and
+the document subtotal. If a payment or credit could explain a difference
+and the document lacks enough evidence, DocuMind leaves the amount for review.
+
+To inspect the same sample from the terminal, run this after [SDK setup](#run-locally).
+
+```sh
+python - <<'PYTHON'
+from documind import DocumentScanner, Edit, review_document
+
+scan = DocumentScanner().scan("tests/fixtures/synthetic/conflict.pdf")
+check = next(c for c in scan.checks if c.id == "invoice_sum")
+if check.calculation:
+    print(check.calculation.model_dump_json(indent=2))
+    review = review_document(scan, [Edit(field="total", value=check.calculation.expected)])
+    print("Original", scan.fields["total"].value)
+    print("Reviewed", review.fields["total"])
+PYTHON
+```
+
+The calculation shows how the current inputs compare with the field under
+review. `difference` is the expected value minus the current value.
+
+```json
+{
+  "expected": "1050.00",
+  "difference": "-800.00",
+  "basis": "Subtotal + tax"
+}
+```
+
+### Export and reset
+
+- **Export** produces a draft unless you confirm human review. JSON includes
+  the original scan, current values, checks and corrections. **Line items CSV**
+  and **Transactions CSV** preserve original row values, signed numbers and
+  correction details, and escape formula-like text.
+- **Clear** discards the file and edits in this tab. Export first to keep
+  your work. The original file and previous downloads stay unchanged.
+- Use Tab or arrow keys to navigate field buttons, Enter to edit or apply,
+  and Escape to close an editor. Applying an edit clears prior review confirmation.
+  Human review leaves the machine status at `review`.
 
 ### Local HTTP API
 
@@ -170,13 +209,13 @@ curl -fsS -F file=@tests/fixtures/synthetic/conflict.pdf -F document_type=invoic
   "$DOCUMIND_URL/v1/scan"
 ```
 
-`POST /v1/scan` accepts one multipart file, optional `document_type` (`auto`
-or `invoice`) and optional `locale` (`en-US` or `en-GB`). It returns a standard
+`POST /v1/scan` accepts one multipart file, optional `document_type` (`auto`,
+`invoice` or `bank_statement`) and optional `locale` (`en-US` or `en-GB`). It returns a standard
 SDK `ScanResult`. `POST /v1/validate` takes JSON containing the original
 `result` and a list of `edits`. Each edit has a `field`, a string `value` and an
-optional zero-based `row` for a line item. Send all current edits on each request.
+optional zero-based `row` for a line item or transaction. Send all current edits on each request.
 Use ISO dates and decimal amounts. An empty list restores the scan's values.
-The equivalent SDK call is `review_invoice(result, [Edit(field="total", value="1050.00")])`.
+Use `review_document(result, edits)` in Python for either document type.
 Evidence supplied by clients is untrusted. Re-scan the file before any automated posting.
 
 The local service accepts one scan at a time. It checks signatures, limits files
@@ -191,7 +230,7 @@ Keep the server on loopback. No authentication or shared hosting is provided.
 |---|---|
 | 413 | File, page, pixel, memory or review size limit exceeded |
 | 415 | Unsupported format |
-| 422 | Unreadable or encrypted invoice, invalid edit or malformed input |
+| 422 | Unreadable or encrypted document, invalid edit or malformed input |
 | 429 | Scanner busy |
 | 503 | Required local OCR engine unavailable |
 | 504 | Scan timeout |
@@ -272,6 +311,10 @@ python examples/invoice.py tests/fixtures/synthetic/conflict.pdf
 
 ## Scan your own file
 
+In the app, open **Help** before uploading to set the date format for
+ambiguous slash dates. Drop one file onto the upload area or select
+**Choose file**. The app detects invoices and bank statements automatically.
+
 Replace the sample path with your file’s location.
 If you put a file named `invoice.pdf` in the project's `examples` folder,
 use `examples/invoice.pdf`. A leading slash in `/examples/invoice.pdf` starts
@@ -318,7 +361,83 @@ The command above replaces that file on each run. Results contain document text.
 Keep them private. Git ignores `outputs/` and local PDFs and images outside the
 synthetic fixture directory.
 
-### Inspect invoice details
+## Bank statements
+
+Use an English statement for one deposit account in a single currency. Include
+a labeled period, opening and closing balances and a transaction table. The browser
+detects the document type automatically. For the SDK or API you can also set
+`document_type="bank_statement"`. A conflicting invoice heading stops the scan.
+
+From the project root, run these commands with the virtual environment active.
+
+```sh
+python examples/statement.py
+python examples/statement.py tests/fixtures/synthetic/statement_reverse.pdf
+python examples/statement.py tests/fixtures/synthetic/statement_gap.pdf
+python -m pytest -q tests/integration/test_statement.py
+```
+
+For a local scan, use `python examples/statement.py "path/to/statement.pdf"`.
+Add `--ocr rapidocr` for scanned pages with the OCR extra installed. Use
+`--locale en-GB` or `--locale en-US` when slash dates are ambiguous.
+
+```python
+from documind import DocumentScanner, Edit, review_document
+
+result = DocumentScanner().scan("tests/fixtures/synthetic/statement.pdf")
+for row in result.transactions:
+    print(
+        row["posting_date"].value,
+        row["description"].value,
+        row["amount"].value,
+        row["balance"].value,
+    )
+
+# Try a deliberate mismatch in a copy, preserving the original scan.
+review = review_document(result, [Edit(field="amount", row=1, value="-60.00")])
+print(review.review_reasons)
+```
+
+In the app, select **Bank statement** and open **Transactions**. Two purchases
+of AED 62.75 appear on separate pages. Select either amount to highlight it.
+Both purchases count toward the balance.
+
+| Posting date | Description | Signed amount (AED) | Balance (AED) |
+|---|---|---:|---:|
+| | Opening balance | | 2,000.00 |
+| 2026-01-07 | Card purchase | −62.75 | 1,937.25 |
+| 2026-01-07 | Card purchase | −62.75 | 1,874.50 |
+| 2026-01-09 | Refund Online store | +25.00 | 1,899.50 |
+
+- **Fields** shows bank, masked account reference, currency, period and balances.
+  Recognized account numbers are masked in the result, including source text.
+  The original preview and free text can contain sensitive information.
+- **Transactions** keeps printed order, including repeated purchases. Debit and
+  credit columns or a signed amount column become one `amount`. Debits are
+  negative. Credits are positive. The raw observation retains printed signs,
+  parentheses and DR/CR markers. Posting and value dates are separate.
+- **Checks** tests each running balance in chronological order and independently
+  compares the opening balance plus all movements with the closing balance.
+  The reverse sample tests same-day ordering. The gap sample omits one purchase,
+  so the second running balance and closing balance fail. Check numbers refer
+  to the printed rows. A printed transaction count can expose offsetting omissions.
+- **Export** offers one CSV row per transaction or JSON with the original
+  observations, checks and corrections. A correction triggers revalidation.
+
+Use the URL shown by the local launcher for `DOCUMIND_URL`.
+
+```sh
+curl -fsS -F file=@tests/fixtures/synthetic/statement.pdf -F document_type=bank_statement \
+  "$DOCUMIND_URL/v1/scan"
+```
+
+These synthetic examples have [separate expected values](tests/fixtures/synthetic/statements.json).
+The invoice benchmark measures invoices only. Unlabeled tables, missing pages,
+detached signs and ambiguous dates can require manual checks. Missing transactions
+can escape detection if their amounts cancel and no independent count is printed.
+Credit cards, loans and combined accounts are outside the supported layouts.
+
+## Inspect invoice details
 
 Open the JSON under `fields` or print the observed values and alternatives
 directly. Replace the sample path with `examples/invoice.pdf` for a local file.
@@ -355,6 +474,12 @@ names in the footer. Different names leave `supplier.value` null, retain the
 first observation in `raw` and the alternatives in `candidates`, and add
 `conflicting_supplier`. An explicit `school_name` remains available separately.
 The same review rule applies to conflicting observations of a custom field.
+
+For multi-page invoices, DocuMind separates line numbers from part numbers,
+reads values below aligned headings, and checks each labeled page subtotal
+against its own rows. For example, `page_2_subtotal` can fail independently
+of `items_sum` or `invoice_sum`. The scan preserves printed values even when
+quantity times unit price, page subtotals or the gross total disagree.
 
 ### Inspect line items
 
@@ -432,7 +557,7 @@ Schema `1.0` defaults to `review` with reason `uncalibrated_policy`. Even passin
 arithmetic checks require review. Accuracy and confidence have yet to be calibrated.
 
 - `invoice_id`, `supplier`, `issue_date`, `currency` and `total` are the required
-  fields. A missing value adds a review reason.
+  invoice fields. A missing value adds a review reason.
 - `items_sum` compares the signed row amounts with the printed subtotal. When
   net and gross columns are both present, it uses net for a tax-exclusive subtotal.
   `item_1_amount` checks quantity times unit price, less the line discount plus
@@ -450,7 +575,7 @@ arithmetic checks require review. Accuracy and confidence have yet to be calibra
   `unexplained_balance_difference` prompts review. No payment is inferred.
 - Calculations use Decimal. Computed line amounts round once at currency
   precision, with halfway cases rounded away from zero (`ROUND_HALF_UP`).
-  Other checks compare exact amounts in one currency. Missing or ambiguous
+  Other financial checks compare exact amounts in one currency. Missing or ambiguous
   evidence yields `unknown`. Mismatches retain the original amounts and add
   review reasons such as `invoice_sum_mismatch`.
 - Pages start at 1. Boxes use normalized left, top, right and bottom coordinates
@@ -464,7 +589,7 @@ arithmetic checks require review. Accuracy and confidence have yet to be calibra
 
 ## Extraction limits
 
-- Use one English invoice per PDF, with a visible invoice heading or invoice
+- For invoices, use one English invoice per PDF, with a visible invoice heading or invoice
   label and one summary label/value pair per line. Unlabeled names, tables
   without recognizable headings and tightly spaced columns can cause omissions.
   Percentage-only adjustments and ambiguous tax treatment require review.
@@ -670,6 +795,8 @@ python -m ruff format --check .
 python -m mypy src/documind benchmarks
 python -m build
 python examples/invoice.py
+python examples/statement.py
+python -m benchmarks.run
 ```
 
 Rebuild the original three PDFs with `python tests/fixtures/synthetic/generate.py`
@@ -678,6 +805,10 @@ Neither generator reads or updates expected values. The three paired JSON files 
 independent annotations. Each field lists the raw text, normalized value,
 one-based page and baseline in PDF points from the bottom of the page.
 Integration tests also read the text inside every reported source box.
+
+Rebuild the three statement PDFs with
+`python tests/fixtures/synthetic/generate_statements.py`. The expected fields
+and transactions live separately in `tests/fixtures/synthetic/statements.json`.
 
 ## License
 

@@ -12,8 +12,9 @@ _DISCOUNT = r"after +discount|net +of +discount|discount +(?:already +)?included
 _RATE = r"\d+(?:\.\d+)?%"
 _BASE = r"(?:sub ?total|net(?: +amount| +total)?)"
 _QUALIFIER = rf"(?: +\(?(?:{_TAX}|{_DISCOUNT})\)?)?"
+PAGE_SUBTOTAL = re.compile(r"page_([1-9][0-9]?)_subtotal")
 LABELS = {
-    "subtotal": rf"sub ?total{_QUALIFIER}",
+    "subtotal": rf"sub ?total{_QUALIFIER}(?:,? +pages? +[0-9]+ *[-–—] *[0-9]+)?",
     "net_amount": rf"net(?: +amount| +total)?{_QUALIFIER}",
     "tax": (
         r"(?:total +)?(?:VAT|tax)(?! +invoice\b)(?: +amount)?"
@@ -50,12 +51,18 @@ AMOUNT = re.compile(
 def amount_spans(page: SearchPage) -> dict[str, list[Span]]:
     found = {}
     for name, label in LABELS.items():
-        pattern = rf"^(?:{label})(?: *: *| +)((?=(?:[A-Z]{{3}} *)?[-+−($€£0-9]).+?) *$"
+        pattern = (
+            rf"^(?:{label})(?: +\([A-Z]{{3}}\))?(?: *: *| +)"
+            rf"((?=(?:[A-Z]{{3}} *)?[-+−($€£0-9]).+?) *$"
+        )
         found[name] = list(page.find(pattern))
         if name in ("discount", "fees"):
             # A label with an empty value is evidence of an unresolved adjustment.
             # Keep its source so it cannot be mistaken for an absent charge.
             found[name].extend(page.find(rf"^((?:{label}) *:?) *$"))
+    page_total = list(page.find(r"^page +[0-9]+ +sub ?total *:? *(.+?) *$"))
+    if page_total:
+        found[f"page_{page.number}_subtotal"] = page_total
     for name, label in TREATMENT.items():
         found[name] = list(page.find(rf"^({label})(?! *:? *(?:no|false|excluded)\b)(?: *:| +|$)"))
 
@@ -65,6 +72,8 @@ def amount_spans(page: SearchPage) -> dict[str, list[Span]]:
     labels = "|".join(LABELS.values())
     prefix = rf"^(?:{labels})(?: *: *| +)"
     found["currency"] = [
+        *page.find(rf"^(?:{labels}) +\(([A-Z]{{3}})\) *:? *{NUMBER} *$"),
+        *page.find(r"\ball +prices +in +([A-Z]{3}) *$"),
         *page.find(prefix + rf"([A-Z]{{3}}) *{NUMBER} *$"),
         *page.find(prefix + rf"{NUMBER} *([A-Z]{{3}}) *$"),
     ]

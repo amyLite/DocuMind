@@ -119,14 +119,22 @@ export function Preview({ file, scan, spans }: { file: File; scan: Scan; spans: 
             {picture ? (
               <img
                 src={picture}
-                alt="Original invoice"
+                alt={
+                  scan.document_type === 'bank_statement'
+                    ? 'Original statement'
+                    : 'Original invoice'
+                }
                 onLoad={() => setRendered(1)}
                 onError={() => setError(true)}
               />
             ) : (
               <canvas
                 ref={canvas}
-                aria-label="Original invoice"
+                aria-label={
+                  scan.document_type === 'bank_statement'
+                    ? 'Original statement'
+                    : 'Original invoice'
+                }
                 style={{ visibility: rendered === page ? 'visible' : 'hidden' }}
               />
             )}

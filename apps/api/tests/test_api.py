@@ -137,7 +137,12 @@ def test_validate_never_trusts_previous_checks_or_edits(client):
     def validate(*edits):
         return client.post("/v1/validate", json={"result": original, "edits": edits})
 
-    assert validate().json()["checks"][0]["outcome"] == "fail"
+    failed = validate().json()["checks"][0]
+    assert failed["outcome"] == "fail"
+    assert failed["calculation"]["expected"] == "1050.00"
+    failed["calculation"]["expected"] = "9999.00"
+    original["checks"] = [failed]
+    assert validate().json()["checks"][0]["calculation"]["expected"] == "1050.00"
     result = validate({"field": "total", "value": "1050.00"}).json()
     assert result["status"] == "review" and result["checks"][0]["outcome"] == "pass"
     assert result["corrections"][0]["before"] == "1850.00"
@@ -153,3 +158,23 @@ def test_validate_never_trusts_previous_checks_or_edits(client):
     assert validate(*[{"field": "total", "value": "1"}] * 257).status_code == 422
     original["fields"]["total"]["value"] = "1E+900000"
     assert validate().status_code == 422
+
+
+@pytest.mark.parametrize("mode", ["auto", "bank_statement"])
+def test_statement_review(client, mode):
+    source = client.get("/demo/statement").content
+    response = send(client, source, document_type=mode)
+    assert response.status_code == 200
+    original = response.json()
+    assert "123456789012" not in response.text
+    assert original["document_type"] == "bank_statement"
+    expected = DocumentScanner().scan(source)
+    assert original["transactions"] == expected.model_dump(mode="json")["transactions"]
+    edits = [{"field": "amount", "row": 1, "value": "-60.00"}]
+    reviewed = client.post("/v1/validate", json={"result": original, "edits": edits}).json()
+    assert reviewed["transactions"][1]["amount"] == "-60.00"
+    assert reviewed["corrections"][0]["before"] == "-62.75"
+    assert "transaction_2_balance_mismatch" in reviewed["review_reasons"]
+    assert "closing_balance_mismatch" in reviewed["review_reasons"]
+    assert not reviewed["line_items"]
+    assert send(client, source, document_type="invoice").status_code == 422

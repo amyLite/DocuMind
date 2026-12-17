@@ -90,11 +90,23 @@ class Field(Span):
         return value
 
 
+DecimalString = Annotated[str, SchemaField(pattern=r"^-?[0-9]+(?:\.[0-9]+)?$")]
+
+
+class Calculation(_Contract):
+    """Derived values for a failed check, kept separate from document evidence."""
+
+    expected: DecimalString
+    difference: DecimalString  # Expected minus the value under review.
+    basis: NonEmpty
+
+
 class Check(_Contract):
     """A reconciliation or validation outcome. Missing evidence yields unknown."""
 
     id: NonEmpty
     outcome: Literal["pass", "fail", "unknown"]
+    calculation: Calculation | None = None
 
 
 class ScanResult(_Contract):

@@ -15,7 +15,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from documind import Edit, Review, ScanResult, rapidocr_ready, review_invoice
+from documind import Edit, Review, ScanResult, rapidocr_ready, review_document
 
 from . import workers
 
@@ -134,7 +134,10 @@ UPLOAD_SCHEMA = {
                     "required": ["file"],
                     "properties": {
                         "file": {"type": "string", "format": "binary"},
-                        "document_type": {"type": "string", "enum": ["auto", "invoice"]},
+                        "document_type": {
+                            "type": "string",
+                            "enum": ["auto", "invoice", "bank_statement"],
+                        },
                         "locale": {"type": "string", "enum": ["en-US", "en-GB"]},
                     },
                 }
@@ -147,7 +150,7 @@ UPLOAD_SCHEMA = {
 @app.post("/v1/scan", openapi_extra=UPLOAD_SCHEMA)
 async def scan(request: Request) -> ScanResult:
     if not request.headers.get("content-type", "").lower().startswith("multipart/form-data;"):
-        raise HTTPException(415, "Send a multipart invoice file.")
+        raise HTTPException(415, "Send a multipart document file.")
     slot = request.app.state.slot
     if slot.locked():
         raise HTTPException(429, "Scanner busy. Try again in a moment.")
@@ -167,10 +170,12 @@ async def scan(request: Request) -> ScanResult:
             kind, locale = form.get("document_type", "auto"), form.get("locale", "")
             if (
                 not isinstance(upload, UploadFile)
-                or kind not in ("auto", "invoice")
+                or kind not in ("auto", "invoice", "bank_statement")
                 or locale not in ("", "en-US", "en-GB")
             ):
-                raise HTTPException(422, "Provide one invoice and a supported date locale.")
+                raise HTTPException(
+                    422, "Provide one invoice or bank statement and a supported date locale."
+                )
             data = await upload.read(MAX_BYTES + 1)
         finally:
             await form.close()
@@ -196,7 +201,7 @@ class ReviewRequest(BaseModel):
 @app.post("/v1/validate")
 async def validate(payload: ReviewRequest) -> Review:
     try:
-        return review_invoice(payload.result, payload.edits)
+        return review_document(payload.result, payload.edits)
     except (ArithmeticError, ValueError):
         raise HTTPException(
             422, "Invalid correction. Check amounts, quantities and dates."
@@ -205,7 +210,7 @@ async def validate(payload: ReviewRequest) -> Review:
 
 @app.get("/demo/{sample}", include_in_schema=False)
 async def demo(sample: str):
-    if sample not in ("conflict", "binding", "paid"):
+    if sample not in ("conflict", "binding", "paid", "statement"):
         raise HTTPException(404)
     return FileResponse(SAMPLES / f"{sample}.pdf", media_type="application/pdf")
 

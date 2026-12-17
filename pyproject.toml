@@ -46,6 +46,7 @@ include = [
     "/tests/integration",
     "/tests/fixtures/synthetic",
     "/examples/invoice.py",
+    "/examples/statement.py",
     "/README.md",
     "/LICENSE",
     "/pyproject.toml",

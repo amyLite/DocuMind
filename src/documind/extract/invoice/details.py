@@ -153,6 +153,144 @@ def _pairs(
             yield key, (span, continuation.span()) if continuation else (span,)
 
 
+_GRID = {
+    "invoice date": "issue_date",
+    "issue date": "issue_date",
+    "due date": "due_date",
+    "invoice no": "invoice_id",
+    "invoice number": "invoice_id",
+    "invoice id": "invoice_id",
+    "purchase order": "purchase_order",
+    "po number": "purchase_order",
+    "terms": "terms",
+    "currency": "currency",
+    "supplier": "supplier",
+    "vendor": "supplier",
+    "bill to": "customer",
+    "ship to": "ship_to",
+}
+_ORDER_LABELS = {
+    "po_date": r"PO +date",
+    "delivery_date": r"delivery(?! +(?:terms|note)\b)(?: +date)?",
+    "delivery_note": r"(?:delivery +)?note",
+    "customer_account": r"account",
+    "buyer_reference": r"buyer +reference",
+    "supplier_quote": r"supplier +quote",
+    "delivery_terms": r"delivery +terms",
+    "payment_method": r"payment +method",
+    "payment_terms": r"payment +terms",
+    "prepared_by": r"prepared +by",
+}
+
+
+def _grid_values(line: list[Part], following: list[Part], found: Observations) -> None:
+    """Read parallel columns without treating adjacent headings as values."""
+    labels = [(p, _GRID.get(p.text.lower().rstrip(".:"))) for p in line]
+    if sum(bool(key) for _, key in labels) < 2:
+        return
+    for part, key in labels:
+        if key == "terms":
+            # "Net 30" under Terms is a payment condition, not a net amount.
+            following_terms = [
+                p for p in following if re.fullmatch(r"net +[0-9]+(?: +days)?", p.text, re.I)
+            ]
+            for terms in following_terms:
+                if abs(part.left - terms.left) < 0.035:
+                    found[key].append((terms.span(),))
+        elif key and (value := _below(part, following)):
+            found[key].append((value.span(),))
+
+
+def _contacts(line: list[Part], following: list[list[Part]], found: Observations) -> None:
+    """Keep addresses, tax registrations and emails under their own party heading."""
+    parties = [(p, _GRID.get(p.text.lower().rstrip(".:"))) for p in line]
+    parties = [(p, key) for p, key in parties if key in ("supplier", "customer", "ship_to")]
+    if len(parties) < 2 or not following:
+        return
+    for part, key in parties:
+        name = _below(part, following[0])
+        if name is None:
+            continue
+        previous = name
+        address = []
+        for row in following[1:5]:
+            value = next((p for p in row if abs(p.left - part.left) < 0.018), None)
+            if not value or value.words[0].y - previous.words[0].y > previous.words[0].height * 2.5:
+                break
+            previous = value
+            if trn := re.fullmatch(r"TRN *:? *([0-9]{5,})", value.text, re.I):
+                found[f"{key}_trn"].append((value.span(trn.start(1)),))
+            elif re.fullmatch(r"[^ @]+@[^ @]+", value.text):
+                found[f"{key}_email"].append((value.span(),))
+            elif re.match(r"attn\.? +", value.text, re.I):
+                found[f"{key}_attention"].append((value.span(value.text.index(" ") + 1),))
+            elif (
+                len(row) >= 2
+                and not _KNOWN_LINE.match(value.text)
+                and not re.search(
+                    r":|\b(?:description|qty|amount|date|terms|total)\b", value.text, re.I
+                )
+            ):
+                address.append(value.span())
+            else:
+                break
+        if address and any(re.search(r"[,0-9]", s.raw) for s in address):
+            found[f"{key}_address"].append(tuple(address))
+
+
+def _title_id(line: list[Part], following: list[Part]) -> Span | None:
+    for title in line:
+        if not re.fullmatch(header.INVOICE_TITLE, title.text, re.I):
+            continue
+        for value in following:
+            if value.words[0].y - title.words[0].y > 2.6 * title.words[0].height:
+                continue
+            right_gap = abs(title.words[-1].box[2] - value.words[-1].box[2])
+            if min(abs(title.left - value.left), right_gap) > 0.035:
+                continue
+            if re.fullmatch(r"[A-Za-z]+[-/]?\d[\w/-]*", value.text):
+                return value.span()
+    return None
+
+
+def _side_by_side(line: list[Part], found: Observations) -> None:
+    """Handle remittance details sharing a baseline with right-hand totals."""
+    for i, part in enumerate(line):
+        right = line[i + 1] if i + 1 < len(line) else None
+        if i and right and totals.AMOUNT.fullmatch(right.text):
+            label = part.text.rstrip(":")
+            for key, pattern in totals.LABELS.items():
+                if re.fullmatch(pattern, label, re.I):
+                    found[key].append((right.span(),))
+                    if key == "tax" and (rate := re.search(r"\d+(?:\.\d+)?%", label)):
+                        found["tax_rate"].append((part.span(rate.start(), rate.end()),))
+                    break
+        for key, pattern in _ORDER_LABELS.items():
+            match = re.fullmatch(rf"(?:{pattern})(?: +(.+))?", part.text, re.I)
+            if not match:
+                continue
+            if match[1]:
+                span = part.span(match.start(1))
+            elif right and not _SUMMARY.fullmatch(right.text):
+                span = right.span()
+            else:
+                continue
+            if (
+                key in ("po_date", "delivery_date")
+                and not re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", span.raw)
+                and header.parse_date(span.raw, None) is None
+            ):
+                continue
+            if key == "customer_account" and not any(
+                re.match(r"(?:po date|delivery)\b", p.text, re.I) for p in line
+            ):
+                continue
+            if key == "delivery_note" and not re.fullmatch(r"[\w/-]*\d[\w/-]*", span.raw):
+                continue
+            found[key].append((span,))
+            break
+
+
 def discover(layout: list[list[Token]], consumed: set[int]) -> tuple[Observations, list[Span]]:
     found: Observations = defaultdict(list)
     footers: list[Span] = []
@@ -163,6 +301,7 @@ def discover(layout: list[list[Token]], consumed: set[int]) -> tuple[Observation
             for i, row in enumerate(layout)
             if i not in consumed and (words := [t for t in row if t.span.source == source])
         ]
+        inferred: list[Span] = []
         school_header = False
         buyer_block = False
         for i, line in enumerate(lines):
@@ -177,9 +316,15 @@ def discover(layout: list[list[Token]], consumed: set[int]) -> tuple[Observation
                     if y > 0.88:
                         footers.append(name)
                     else:
-                        found["supplier"].append((name,))
+                        inferred.append(name)
             following = lines[i + 1] if i + 1 < len(lines) else []
             after = lines[i + 2] if i + 2 < len(lines) else []
+            if y < 0.35:
+                _grid_values(line, following, found)
+                _contacts(line, lines[i + 1 : i + 6], found)
+                if number := _title_id(line, following):
+                    found["invoice_id"].append((number,))
+            _side_by_side(line, found)
             for key, spans in _pairs(line, following, after):
                 if y < 0.30 and not buyer_block:
                     if key in _ISSUERS:
@@ -188,4 +333,11 @@ def discover(layout: list[list[Token]], consumed: set[int]) -> tuple[Observation
                     if school_header and key in ("phone", "email"):
                         key = f"school_{key}"
                 found[key].append(spans)
+        # A logo can contain only a suffix of the full legal name below Supplier.
+        for name in inferred:
+            if not any(
+                parts[0].raw.casefold().endswith(" " + name.raw.casefold())
+                for parts in found.get("supplier", [])
+            ):
+                found["supplier"].append((name,))
     return found, footers

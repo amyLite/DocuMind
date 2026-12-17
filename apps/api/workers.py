@@ -18,7 +18,7 @@ MAX_RSS = 1_500_000_000
 ROOT = Path(tempfile.gettempdir()) / f"documind-{os.getuid()}"
 ERRORS = {
     13: (413, "The document exceeds the page, byte or pixel limit."),
-    22: (422, "Use a readable, unencrypted English invoice."),
+    22: (422, "Use a readable, unencrypted English invoice or bank statement."),
     53: (503, "OCR is unavailable. Install the ocr extra and verify its local models."),
 }
 

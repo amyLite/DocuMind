@@ -9,7 +9,10 @@ from ...schemas import Span
 INVOICE_TITLE = r"(?:(?:tax|fee|sales|commercial) +)?invoice"
 LABELS = {
     "invoice_id": r"invoice +(?:number|no\.?|id)|invoice *#",
-    "supplier": r"supplier(?: +name)?|vendor(?: +name)?|from|seller",
+    "supplier": (
+        r"(?:supplier|vendor)(?! +(?:quote|ref(?:erence)?|address|trn|tax|id|no\.?)\b)"
+        r"(?: +name)?|from|seller"
+    ),
     "issue_date": r"invoice +date|issue +date|date +issued|^date",
     "due_date": r"(?:payment +)?due +date|pay +by",
     "currency": r"(?:invoice +)?currency",
@@ -27,7 +30,14 @@ def header_spans(page: SearchPage) -> dict[str, list[Span]]:
             prefix = rf"(?:{prefix}|(?<= )(?:{label}) *: *)"
         pattern = rf"{prefix}({value}) *$"
         found[key] = [
-            span for span in page.find(pattern) if not re.fullmatch(INVOICE_TITLE, span.raw, re.I)
+            span
+            for span in page.find(pattern)
+            if not re.fullmatch(INVOICE_TITLE, span.raw, re.I)
+            and not re.match(
+                r"^(?:bill to|ship to|invoice date|due date|purchase order|currency)\b",
+                span.raw,
+                re.I,
+            )
         ]
     return found
 

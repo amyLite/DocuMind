@@ -1,6 +1,7 @@
 """Stateless review. Edits are applied to a copy and never create source evidence."""
 
 import re
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from typing import Literal
@@ -8,9 +9,12 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 from pydantic import Field as Limit
 
-from .extract.invoice.totals import LABELS, parse_amount
+from .extract.invoice.totals import LABELS, PAGE_SUBTOTAL, parse_amount
+from .extract.statement.account import REQUIRED as STATEMENT_FIELDS
 from .schemas import Check, Field, ScanResult
-from .validate.invoice import REQUIRED, ManualValue, validate_invoice
+from .validate.common import ManualValue
+from .validate.invoice import REQUIRED, validate_invoice
+from .validate.statement import validate_statement
 
 
 class Edit(BaseModel):
@@ -29,27 +33,39 @@ class Review(BaseModel):
     status: Literal["review"] = "review"
     fields: dict[str, str | None]
     line_items: list[dict[str, str | None]]
+    transactions: list[dict[str, str | None]]
     checks: tuple[Check, ...]
     review_reasons: tuple[str, ...]
     corrections: list[Correction]
 
 
-_MONEY = {*LABELS, "unit_price", "amount"}
+_MONEY = {*LABELS, "unit_price", "amount", "opening_balance", "closing_balance", "balance"}
 _QUANTITY = re.compile(r"-?[0-9]{1,12}(?:\.[0-9]{1,6})?")
 Row = dict[str, Field | ManualValue | None]
 
 
 def _manual(key: str, value: str, currency: str | None) -> ManualValue:
-    if key in _MONEY:
+    if key in _MONEY or PAGE_SUBTOTAL.fullmatch(key):
         amount, code = parse_amount(value, currency)
         if amount is None or (code and code != currency):
-            raise ValueError("Enter a decimal amount in the invoice currency.")
+            raise ValueError("Enter a decimal amount in the document currency.")
         return ManualValue(amount, currency)
-    if key in {"issue_date", "due_date"}:
+    if key in {
+        "issue_date",
+        "po_date",
+        "delivery_date",
+        "due_date",
+        "posting_date",
+        "value_date",
+        "period_start",
+        "period_end",
+    }:
         parsed = date.fromisoformat(value)
         if parsed.isoformat() != value:
             raise ValueError("Use YYYY-MM-DD.")
         return ManualValue(parsed)
+    if key == "transaction_count" and not re.fullmatch("[0-9]{1,6}", value):
+        raise ValueError("Invalid transaction count.")
     if key == "quantity" and not _QUANTITY.fullmatch(value):
         raise ValueError("Invalid quantity.")
     if key == "currency":
@@ -70,16 +86,31 @@ def _values(row: Row) -> dict[str, str | None]:
 
 
 def review_invoice(result: ScanResult, edits: list[Edit]) -> Review:
+    if result.document_type != "invoice":
+        raise ValueError("Expected an invoice.")
+    return review_document(result, edits)
+
+
+def review_document(result: ScanResult, edits: list[Edit]) -> Review:
     """Recompute from supplied observations. Never trust client status or checks."""
-    if result.document_type != "invoice" or result.transactions or len(result.pages) > 10:
-        raise ValueError("Expected a single invoice.")
-    if len(result.line_items) > 1000 or len(result.fields) > 256 or len(edits) > 256:
+    statement = result.document_type == "bank_statement"
+    if (
+        result.document_type == "unknown"
+        or len(result.pages) > 10
+        or (result.line_items if statement else result.transactions)
+    ):
+        raise ValueError("Expected a single invoice or bank statement.")
+    rows = result.transactions if statement else result.line_items
+    if len(rows) > 1000 or len(result.fields) > 256 or len(edits) > 256:
         raise ValueError("Review is too large.")
     fields: Row = dict(result.fields)
-    items: list[Row] = [dict(row) for row in result.line_items]
-    for key in REQUIRED:
+    items: list[Row] = [dict(row) for row in rows]
+    for key in STATEMENT_FIELDS if statement else REQUIRED:
         fields.setdefault(key, None)
     for row in items:
+        if statement:
+            row.setdefault("posting_date", None)
+            row.setdefault("balance", None)
         row.setdefault("description", None)
         row.setdefault("amount", None)
     currency = _value(fields.get("currency"))
@@ -93,7 +124,7 @@ def review_invoice(result: ScanResult, edits: list[Edit]) -> Review:
         if (
             key not in target
             or (index, key) in seen
-            or key in {"tax_included", "discount_included"}
+            or key in {"tax_included", "discount_included", "account_reference"}
         ):
             raise ValueError("Unknown, repeated or protected field.")
         seen.add((index, key))
@@ -109,6 +140,12 @@ def review_invoice(result: ScanResult, edits: list[Edit]) -> Review:
         corrections.append(
             Correction(field=key, row=index, before=_value(target[key]), value=str(updated.value))
         )
+        if index is not None:
+            origin = target[key] or next(
+                (cell for cell in target.values() if cell and cell.page), None
+            )
+            if origin:
+                updated = replace(updated, page=origin.page)
         target[key] = updated
 
     # Neither a client-supplied type nor an extreme Decimal exponent should
@@ -121,15 +158,19 @@ def review_invoice(result: ScanResult, edits: list[Edit]) -> Review:
                 continue
             if key == "quantity" and not _QUANTITY.fullmatch(str(cell.value)):
                 raise ValueError("Invalid quantity.")
-            if key in _MONEY and (
+            if (key in _MONEY or PAGE_SUBTOTAL.fullmatch(key)) and (
                 not isinstance(cell.value, Decimal)
                 or not re.fullmatch(r"-?[0-9]{1,24}(?:\.[0-9]{1,3})?", str(cell.value))
             ):
                 raise ValueError("Invalid monetary observation.")
-    checks, reasons = validate_invoice(fields, tuple(items))
+    if statement:
+        checks, reasons = validate_statement(fields, tuple(items), result.warnings)
+    else:
+        checks, reasons = validate_invoice(fields, tuple(items))
     return Review(
         fields=_values(fields),
-        line_items=[_values(row) for row in items],
+        line_items=[] if statement else [_values(row) for row in items],
+        transactions=[_values(row) for row in items] if statement else [],
         checks=checks,
         review_reasons=reasons,
         corrections=corrections,

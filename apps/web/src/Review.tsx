@@ -55,9 +55,17 @@ const names: Record<string, string> = {
   calculated_balance: 'Calculated balance',
   net_sum: 'Net amount',
 }
-const target = (check: string) => {
+const checkTarget = (check: string, items: Scan['line_items']) => {
+  if (check === 'closing_balance' || check === 'transaction_count') return id(check)
+  const transaction = /^transaction_(\d+)_balance$/.exec(check)
+  if (transaction) return id('balance', Number(transaction[1]) - 1)
+  if (/^page_\d+_subtotal$/.test(check)) return id(check)
   const item = /^item_(\d+)_/.exec(check)
-  if (item) return id('amount', Number(item[1]) - 1)
+  if (item) {
+    const index = Number(item[1]) - 1
+    const net = check.endsWith('_amount') && 'net_amount' in (items[index] ?? {})
+    return id(net ? 'net_amount' : 'amount', index)
+  }
   return id(
     (
       {
@@ -73,9 +81,16 @@ const values = (row: Scan['fields']) =>
   Object.fromEntries(Object.entries(row).map(([k, v]) => [k, v?.value ?? null]))
 
 export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear: () => void }) {
+  const target = (check: string) => checkTarget(check, scan.line_items)
+  const statement = scan.document_type === 'bank_statement'
+  const kind = statement ? 'statement' : 'invoice'
+  const rowTab = statement ? 'Transactions' : 'Line items'
+  const collection = statement ? 'transactions' : 'line_items'
+  const rows = scan[collection]
   const [review, setReview] = useState<Review>({
     fields: values(scan.fields),
     line_items: scan.line_items.map(values),
+    transactions: scan.transactions.map(values),
     checks: scan.checks,
     review_reasons: scan.review_reasons,
     corrections: [],
@@ -106,18 +121,18 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
   const cells: Cell[] = []
   const add = (source: Scan['fields'], normalized: Review['fields'], row?: number) => {
     for (const [key, original] of Object.entries(source)) {
-      if (row == null && !original && !required.includes(key)) continue
+      if (!statement && row == null && !original && !required.includes(key)) continue
       cells.push({ key, original, value: normalized[key], row })
     }
   }
   add(scan.fields, review.fields)
-  scan.line_items.forEach((row, i) => add(row, review.line_items[i], i))
+  rows.forEach((row, i) => add(row, review[collection][i], i))
   const dueOnly =
     !scan.fields.total && review.fields.total == null && review.fields.balance_due != null
   const balanceGap = review.review_reasons.includes('unexplained_balance_difference')
   const noGross = (c: Cell) => dueOnly && c.row == null && c.key === 'total'
   const charges = cells.filter((c) => c.row != null && c.key === 'amount')
-  const showSummary = charges.length > 0 || dueOnly
+  const showSummary = !statement && (charges.length > 0 || dueOnly)
   const summary = showSummary
     ? summaryKeys.flatMap((key) =>
         cells.filter((c) => c.row == null && c.key === key && !noGross(c)),
@@ -154,7 +169,7 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
   )
   const select = (cell: Cell, inSummary = false) => {
     if (saving) return
-    setTab(cell.row == null || inSummary ? 'Fields' : 'Line items')
+    setTab(cell.row == null || inSummary ? 'Fields' : rowTab)
     setSelected(keyOf(cell))
     setInput(cell.value ?? '')
     setCandidate(-1)
@@ -188,10 +203,16 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
     const key = keyOf(c)
     const open = selected === key
     const reason = problem(c)
+    const calculation = open
+      ? failures.find((failure) => failure.calculation && target(failure.id) === key)?.calculation
+      : null
+    const count = c.key === 'transaction_count'
     const changed = edits.some((e) => id(e.field, e.row) === key)
     const source = c.original
     const current = open ? spans[0] : undefined
-    const protectedField = ['tax_included', 'discount_included'].includes(c.key)
+    const protectedField = ['tax_included', 'discount_included', 'account_reference'].includes(
+      c.key,
+    )
     const title =
       inSummary && c.row != null
         ? (review.line_items[c.row].description ?? 'Item ' + (c.row + 1))
@@ -247,7 +268,39 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
                 Page {current.page} · {current.source} · “{current.raw}”
               </div>
             ) : (
-              <div className="source">No source value found. Enter it from the invoice.</div>
+              <div className="source">
+                No source value found.{!protectedField && ' Enter it from the document.'}
+              </div>
+            )}
+            {calculation && (
+              <div className="calculation" role="group" aria-label="Mismatch calculation">
+                <div>
+                  <span>{count ? 'Calculated count' : 'Calculated amount'}</span>
+                  <strong>{displayAmount(calculation.expected, count ? null : currency)}</strong>
+                </div>
+                <div className="calculation-detail">
+                  <span>{calculation.basis}</span>
+                  <span>
+                    {displayAmount(calculation.difference.replace(/^-/, ''))}{' '}
+                    {calculation.difference.startsWith('-') ? 'lower' : 'higher'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  disabled={saving || input === calculation.expected}
+                  onClick={() => {
+                    setInput(calculation.expected)
+                    setError('')
+                  }}
+                >
+                  {count ? 'Use calculated count' : 'Use calculated amount'}
+                </button>
+              </div>
+            )}
+            {balanceGap && c.row == null && c.key === 'balance_due' && (
+              <div className="source">
+                Check for an unlisted payment or credit before changing the amount due.
+              </div>
             )}
             {!!source?.candidates.length && (
               <div className="candidates">
@@ -270,7 +323,11 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
                 <input
                   aria-label={'Edit ' + title}
                   value={input}
-                  placeholder={c.key.endsWith('_date') ? 'YYYY-MM-DD' : 'Enter a value'}
+                  placeholder={
+                    c.key.endsWith('_date') || c.key.startsWith('period_')
+                      ? 'YYYY-MM-DD'
+                      : 'Enter a value'
+                  }
                   maxLength={512}
                   required
                   onChange={(e) => setInput(e.target.value)}
@@ -344,7 +401,7 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
                   checked={reviewed}
                   onChange={(e) => setReviewed(e.target.checked)}
                 />{' '}
-                I reviewed this invoice
+                I reviewed this {kind}
               </label>
               <button
                 onClick={() => {
@@ -355,14 +412,13 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
                 <FileJson /> Download JSON
               </button>
               <button
-                disabled={!review.line_items.length}
+                disabled={!rows.length}
                 onClick={() => {
                   download(scan, review, reviewed, 'csv')
                   setMenu(false)
                 }}
               >
-                <FileSpreadsheet />{' '}
-                {review.line_items.length ? 'Line items CSV' : 'No items for CSV'}
+                <FileSpreadsheet /> {rows.length ? rowTab + ' CSV' : 'No rows for CSV'}
               </button>
             </div>
           )}
@@ -370,9 +426,9 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
       </div>
       <div className="split">
         <Preview file={file} scan={scan} spans={spans} />
-        <section className="inspector" aria-label="Review invoice">
+        <section className="inspector" aria-label={'Review ' + kind}>
           <h2>
-            Review invoice <small>{edits.length ? edits.length + ' edited' : 'Draft'}</small>
+            Review {kind} <small>{edits.length ? edits.length + ' edited' : 'Draft'}</small>
           </h2>
           {first ? (
             <button className="notice" onClick={() => select(first)}>
@@ -393,6 +449,10 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
               </span>
               <span className="count">{flagged.length}</span>
             </button>
+          ) : statement && review.review_reasons.some((r) => r !== 'uncalibrated_policy') ? (
+            <button className="notice" onClick={() => setTab('Checks')}>
+              <AlertTriangle /> Check statement details before exporting.
+            </button>
           ) : (
             <div className="notice good">
               <CheckCircle2 />
@@ -403,7 +463,7 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
             </div>
           )}
           <nav>
-            {['Fields', 'Line items', 'Checks'].map((name) => (
+            {['Fields', rowTab, 'Checks'].map((name) => (
               <button
                 key={name}
                 disabled={saving}
@@ -414,7 +474,7 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
                 }}
               >
                 {name}
-                {name === 'Line items' && <small>{scan.line_items.length}</small>}
+                {name === rowTab && <small>{rows.length}</small>}
               </button>
             ))}
           </nav>
@@ -439,17 +499,23 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
                     {summary.map((c) => renderCell(c, true))}
                   </section>
                 )}
+                {statement && <h3>Account and balances</h3>}
                 {showSummary && <h3>Invoice details</h3>}
                 {fields.map((c) => renderCell(c))}
               </>
             )}
-            {tab === 'Line items' &&
-              (!scan.line_items.length ? (
-                <p>No line items detected.</p>
+            {tab === rowTab && statement && rows.length > 0 && (
+              <p>Printed order · Debits are negative and credits are positive.</p>
+            )}
+            {tab === rowTab &&
+              (!rows.length ? (
+                <p>No {rowTab.toLowerCase()} detected.</p>
               ) : (
-                scan.line_items.map((_, i) => (
+                rows.map((_, i) => (
                   <section key={i}>
-                    <h3>Item {i + 1}</h3>
+                    <h3>
+                      {statement ? 'Transaction' : 'Item'} {i + 1}
+                    </h3>
                     {cells.filter((c) => c.row === i).map((c) => renderCell(c))}
                   </section>
                 ))

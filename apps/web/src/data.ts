@@ -28,7 +28,7 @@ export async function request<T>(
   })
   if (!response.ok) {
     const error = await response.json().catch(() => null)
-    throw new Error(error?.detail || 'Could not process this request. Try a different invoice.')
+    throw new Error(error?.detail || 'Could not process this request. Try a different document.')
   }
   return response.json()
 }
@@ -41,25 +41,28 @@ function csvCell(value: string | null | undefined, numeric = false) {
 }
 
 export function download(scan: Scan, review: Review, reviewed: boolean, format: 'json' | 'csv') {
+  const statement = scan.document_type === 'bank_statement'
+  const collection = statement ? 'transactions' : 'line_items'
+  const identifier = statement ? 'account_reference' : 'invoice_id'
   const state = reviewed ? 'reviewed' : 'draft'
   const timestamp = new Date().toISOString()
   let content: string
   if (format === 'json') {
     content = JSON.stringify({ state, exported_at: timestamp, original: scan, ...review }, null, 2)
   } else {
-    const keys = [...new Set(review.line_items.flatMap((row) => Object.keys(row)))]
+    const keys = [...new Set(review[collection].flatMap((row) => Object.keys(row)))]
     const header = [
       'state',
       'exported_at',
-      'invoice_id',
+      identifier,
       'currency',
       'row',
       ...keys,
       ...keys.map((k) => 'original_' + k),
       'corrections',
     ]
-    const rows = review.line_items.map((row, i) => {
-      const original = scan.line_items[i]
+    const rows = review[collection].map((row, i) => {
+      const original = scan[collection][i]
       const edits = review.corrections.filter((e) => e.row == null || e.row === i)
       const numeric = (key: string) =>
         original[key]?.kind === 'money' ||
@@ -67,7 +70,7 @@ export function download(scan: Scan, review: Review, reviewed: boolean, format: 
       return [
         csvCell(state),
         csvCell(timestamp),
-        csvCell(review.fields.invoice_id),
+        csvCell(review.fields[identifier]),
         csvCell(review.fields.currency),
         String(i + 1),
         ...keys.map((k) => csvCell(row[k], numeric(k))),
@@ -82,7 +85,7 @@ export function download(scan: Scan, review: Review, reviewed: boolean, format: 
   )
   const link = document.createElement('a')
   link.href = url
-  link.download = 'invoice-' + state + '.' + format
+  link.download = (statement ? 'statement-' : 'invoice-') + state + '.' + format
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 0)
 }

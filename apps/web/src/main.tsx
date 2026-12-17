@@ -16,8 +16,9 @@ import { request, type Scan } from './data'
 import { Workspace } from './Review'
 
 const samples = [
-  ['conflict', 'Total mismatch', 'Check and correct a total', '#c98537'],
-  ['binding', 'Line items', 'Inspect individual charges', '#16877d'],
+  ['conflict', 'Total mismatch', 'Correct a total', '#c98537'],
+  ['binding', 'Line items', 'Inspect charges', '#16877d'],
+  ['statement', 'Bank statement', 'Check balances', '#3c78ac'],
   ['paid', 'Multiple pages', 'Trace a payment', '#6569bf'],
 ]
 
@@ -109,13 +110,13 @@ function App() {
       let file: File
       if (typeof source === 'string') {
         const demo = await fetch('/demo/' + source, { signal: controller.signal })
-        if (!demo.ok) throw new Error('Sample invoice unavailable.')
+        if (!demo.ok) throw new Error('Sample document unavailable.')
         file = new File([await demo.blob()], source + '.pdf', { type: 'application/pdf' })
       } else file = source
       if (file.size > 15000000) throw new Error('Choose a file up to 15 MB.')
       const data = new FormData()
-      data.append('file', file, 'invoice')
-      data.append('document_type', 'invoice')
+      data.append('file', file, 'document')
+      data.append('document_type', 'auto')
       if (locale) data.append('locale', locale)
       const result = await request<Scan>('/v1/scan', data, controller.signal)
       if (!controller.signal.aborted) setSession({ file, scan: result })
@@ -146,8 +147,8 @@ function App() {
         <Workspace {...session} clear={clear} />
       ) : (
         <main className="start">
-          <h1>Scan an invoice</h1>
-          <p>Extract fields and line items, then check them against the original.</p>
+          <h1>Scan an invoice or bank statement</h1>
+          <p>Review charges, transactions and balances against the original.</p>
           <section
             className={'drop' + (drag ? ' dragging' : '')}
             onDragOver={(e) => {
@@ -160,19 +161,19 @@ function App() {
               setDrag(false)
               const files = e.dataTransfer.files
               if (files.length === 1) void scan(files[0])
-              else setError('Drop one invoice at a time.')
+              else setError('Drop one document at a time.')
             }}
           >
             {scanning ? (
               <div role="status">
                 <LoaderCircle className="spin" />
-                <h2>Reading your invoice…</h2>
+                <h2>Reading your document…</h2>
                 <button onClick={clear}>Cancel scan</button>
               </div>
             ) : (
               <>
                 <DocumentArt />
-                <h2>{drag ? 'Release to scan' : 'Drop your invoice here'}</h2>
+                <h2>{drag ? 'Release to scan' : 'Drop your document here'}</h2>
                 <p>
                   PDF, PNG or JPEG <span>·</span> Up to 15 MB <span>·</span> 10 pages
                 </p>
@@ -201,7 +202,7 @@ function App() {
             <p className="offline">OCR is unavailable. Use a PDF with selectable text.</p>
           )}
           <div className="sample-title">
-            <h3>Try a sample invoice</h3>
+            <h3>Try a sample</h3>
             <span>Synthetic data</span>
           </div>
           <div className="samples">
@@ -223,10 +224,11 @@ function App() {
           <X />
         </button>
         <FileCheck2 />
-        <h2>Reviewing an invoice</h2>
+        <h2>Reviewing a document</h2>
         <p>
-          Choose one English invoice. DocuMind reads selectable text first and uses local OCR for
-          scans when installed. Images are limited to 16 megapixels.
+          Choose one English invoice or a single-account bank statement. DocuMind reads selectable
+          text first and uses local OCR for scans when installed. Images are limited to 16
+          megapixels.
         </p>
         <p>
           Select a field to highlight its source. Use the arrow keys to move between fields, Enter

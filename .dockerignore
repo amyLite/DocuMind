@@ -16,3 +16,4 @@ apps/web/src/schema.d.ts
 !tests/fixtures/synthetic/paid.pdf
 !tests/fixtures/synthetic/binding.pdf
 !tests/fixtures/synthetic/conflict.pdf
+!tests/fixtures/synthetic/statement.pdf

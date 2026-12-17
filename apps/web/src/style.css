@@ -256,7 +256,7 @@ h3 {
 }
 .samples {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(4, 1fr);
   gap: 14px;
 }
 .samples button {
@@ -605,6 +605,42 @@ form {
   margin-bottom: 10px;
   overflow-wrap: anywhere;
 }
+.calculation {
+  margin: 0 0 12px;
+  padding: 12px;
+  background: white;
+  border: 1px solid #b9dfd9;
+  border-radius: 9px;
+  font-size: 13px;
+  color: #29404a;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.calculation > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.calculation strong {
+  font-size: 16px;
+  color: #075951;
+}
+.calculation-detail {
+  color: #526973;
+  margin-top: 5px;
+  font-size: 12px;
+  line-height: 1.5;
+}
+.calculation button {
+  margin-top: 10px;
+  color: #06675e;
+  background: var(--mint);
+  font-weight: 600;
+  min-height: 32px;
+  padding: 7px 10px;
+}
 .actions {
   margin-top: 10px;
   font-size: 13px;
@@ -666,8 +702,23 @@ form {
   font-size: 12px;
   color: var(--accent);
 }
+@media (min-width: 851px) {
+  .samples button {
+    position: relative;
+    gap: 9px;
+    padding: 22px 12px;
+  }
+  .samples svg:last-child {
+    position: absolute;
+    top: 7px;
+    right: 8px;
+    width: 13px;
+    height: 13px;
+  }
+}
 @media (max-width: 850px) {
   .samples {
+    grid-template-columns: repeat(2, 1fr);
     gap: 9px;
   }
   .samples button {

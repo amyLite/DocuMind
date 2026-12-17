@@ -7,6 +7,7 @@ from ...errors import InvalidDocumentError
 from ...ingest.geometry import rows
 from ...ocr.page import SearchPage
 from ...schemas import Field, Page, Span
+from ..classify import is_statement
 from . import details, header, totals
 from .items import InvoiceTable, Item
 
@@ -18,10 +19,10 @@ def _normalize(
     evidence = span.model_dump()
     if len(parts) > 1:
         return Field(**evidence, additional_spans=parts[1:], value=" ".join(s.raw for s in parts))
-    if key in totals.LABELS:
+    if key in totals.LABELS or totals.PAGE_SUBTOTAL.fullmatch(key):
         amount, code = totals.parse_amount(span.raw, currency)
         return Field(**evidence, kind="money", value=amount, currency=code or currency)
-    if key in ("issue_date", "due_date"):
+    if key in ("issue_date", "due_date", "po_date", "delivery_date"):
         return Field(**evidence, kind="date", value=header.parse_date(span.raw, locale))
     if key == "currency":
         code = span.raw.upper()
@@ -65,8 +66,8 @@ def extract_invoice(
         for key, values in extra.items():
             observations.setdefault(key, []).extend(values)
         methods.append(Page(number=page.number, method=page.method))
-        if re.search(r"^(?:bank|account) +statement\b", page.text, re.I | re.M):
-            raise InvalidDocumentError("Bank statements are unsupported")
+        if is_statement(page.text):
+            raise InvalidDocumentError("Statement evidence conflicts with invoice mode")
         if re.search(
             rf"^{header.INVOICE_TITLE}\b", page.text, re.I | re.M
         ) or details.has_invoice_title(layout):

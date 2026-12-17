@@ -41,7 +41,8 @@ _HEADINGS = {
         "total amount",
         "extended price",
     ),
-    "line_number": ("#", "no", "s/no", "sr no"),
+    "line_number": ("#", "no", "s/no", "sr no", "line", "line no"),
+    "part_number": ("part no", "part number", "part #", "p/n"),
     "term": ("term", "period"),
     "sku": ("sku", "item code", "code"),
     "unit": ("unit", "uom"),
@@ -49,7 +50,8 @@ _HEADINGS = {
 _NAMES = {alias: key for key, aliases in _HEADINGS.items() for alias in aliases}
 _STOP = re.compile(
     rf"^(?:{'|'.join(LABELS.values())})(?:$| *:| +(?:[A-Z]{{3}} *)?[-+−($€£0-9])"
-    r"|^(?:terms|notes?|thank you|payment details|bank details)\b",
+    r"|^(?:terms|notes?|thank you|(?:payment|bank|remittance|order) details)\b"
+    r"|^(?:page +[0-9]+ +(?:sub ?)?total|cumulative +sub ?total|sub ?total, +pages?)\b",
     re.I,
 )
 _PAGE_MARKER = re.compile(r"^(?:page [0-9]+|carried forward|brought forward)\b", re.I)
@@ -156,6 +158,10 @@ class InvoiceTable:
         """Return row indices consumed by the table, excluding summary fields."""
         consumed: set[int] = set()
         previous_y: float | None = None
+        # A new heading supersedes the previous page's geometry. Text above
+        # it belongs to the repeated page header, even if it contains numbers.
+        if self.columns and any(_columns(row) for row in layout):
+            self.columns = []
         continuing = bool(self.columns)
         for index, row in enumerate(layout):
             text = " ".join(t.span.raw for t in row)
@@ -174,7 +180,7 @@ class InvoiceTable:
                     if match := re.search(r"\(([A-Z]{3})\)", t.span.raw):
                         self.currencies.append(t.span.model_copy(update={"raw": match[1]}))
                 continue
-            if not self.columns or _PAGE_MARKER.match(text):
+            if not self.columns:
                 continue
             if _STOP.match(text) or (
                 page.method == "mixed"
@@ -184,6 +190,8 @@ class InvoiceTable:
                 )
             ):
                 self.columns = []
+                continue
+            if _PAGE_MARKER.match(text):
                 continue
             cells = _cells(row, self.columns)
             if continuing and not any(re.search(r"\d", s.raw) for s in cells.get("amount", [])):

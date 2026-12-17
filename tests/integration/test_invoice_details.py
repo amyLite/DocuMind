@@ -259,3 +259,88 @@ def test_fee_invoice_title_is_not_the_multiline_supplier():
     assert fields["supplier"].value == "Lakeside Learning Centre"
     assert fields["tax_rate"].value == "5%" and "vat_rate" not in fields
     assert fields["total"] is None
+
+
+def test_parallel_headings_and_party_blocks_keep_their_own_values():
+    data = document(
+        [
+            (25, 770, "Garden"),
+            (445, 770, "INVOICE"),
+            (25, 752, "Tools LLC"),
+            (444, 752, "GT-2112"),
+            (25, 710, "Invoice Date"),
+            (150, 710, "Due Date"),
+            (260, 710, "Purchase Order"),
+            (410, 710, "Terms"),
+            (495, 710, "Currency"),
+            (25, 690, "03/25/2026"),
+            (150, 690, "04/24/2026"),
+            (260, 690, "P-481"),
+            (410, 690, "Net 30"),
+            (495, 690, "USD"),
+            (25, 650, "Supplier"),
+            (220, 650, "Bill To"),
+            (405, 650, "Ship To"),
+            (25, 630, "Garden Tools LLC"),
+            (220, 630, "Test Buyer"),
+            (405, 630, "Warehouse"),
+            (25, 610, "12 West Road"),
+            (220, 610, "145 Central Lane"),
+            (405, 610, "4 East Street"),
+            (25, 590, "info@example.org"),
+            (220, 590, "buyer@example.org"),
+            (405, 590, "Attn. Receiving"),
+            (25, 570, "TRN 12345678"),
+            (220, 570, "TRN 87654321"),
+            (25, 530, "PO date 03/04/2026"),
+            (240, 530, "Delivery 03/20/2026"),
+            (440, 530, "Note X-12"),
+            (25, 370, "Supplier quote Q-123"),
+            (25, 350, "Delivery terms Pickup, 4 East Street"),
+            (25, 330, "Reference"),
+            (170, 330, "GT-2112"),
+            (360, 330, "Invoice total"),
+            (500, 330, "214.00"),
+            (360, 310, "Balance due (USD)"),
+            (500, 310, "214.00"),
+        ]
+    )
+    result = DocumentScanner().scan(data, locale="en-US")
+    fields = result.fields
+    expected = {
+        "invoice_id": "GT-2112",
+        "issue_date": date(2026, 3, 25),
+        "due_date": date(2026, 4, 24),
+        "purchase_order": "P-481",
+        "terms": "Net 30",
+        "currency": "USD",
+        "supplier": "Garden Tools LLC",
+        "customer": "Test Buyer",
+        "ship_to": "Warehouse",
+        "supplier_address": "12 West Road",
+        "supplier_email": "info@example.org",
+        "customer_email": "buyer@example.org",
+        "ship_to_attention": "Receiving",
+        "supplier_trn": "12345678",
+        "customer_trn": "87654321",
+        "po_date": date(2026, 3, 4),
+        "delivery_date": date(2026, 3, 20),
+        "delivery_note": "X-12",
+        "supplier_quote": "Q-123",
+        "delivery_terms": "Pickup, 4 East Street",
+        "total": Decimal("214"),
+        "balance_due": Decimal("214"),
+    }
+    for key, value in expected.items():
+        assert fields[key].value == value, key
+    assert fields["total"].bbox[0] > 0.8
+    assert fields["supplier"].bbox[2] < fields["customer"].bbox[0]
+    assert DocumentScanner().scan(data).fields["po_date"].value is None
+
+
+def test_delivery_fee_is_not_a_delivery_date():
+    result = DocumentScanner().scan(
+        document([(40, 700, "Invoice"), (40, 600, "Delivery fee USD 10.00")])
+    )
+    assert "delivery_date" not in result.fields
+    assert result.fields["fees"].value == Decimal("10.00")

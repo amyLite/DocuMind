@@ -3,13 +3,16 @@
 from collections.abc import Iterator
 from dataclasses import replace
 from importlib.metadata import version
+from itertools import chain
 from os import PathLike
 from pathlib import Path
 from time import perf_counter
 from typing import Literal
 
 from .errors import EngineUnavailableError, InvalidDocumentError
+from .extract.classify import statement_route
 from .extract.invoice import extract_invoice
+from .extract.statement import extract_statement
 from .ingest.native import NativePage, native_pages, read_document
 from .ingest.render import render
 from .ocr import load_engine
@@ -17,12 +20,13 @@ from .ocr.base import OcrEngine
 from .ocr.page import OcrPage, SearchPage
 from .ocr.preprocess import prepare
 from .ocr.retry import retry_total
-from .schemas import BoundingBox, ScanResult
+from .schemas import BoundingBox, Field, ScanResult
 from .validate.invoice import validate_invoice
+from .validate.statement import validate_statement
 
 
 class DocumentScanner:
-    """Scan local invoices. OCR is opt-in and model initialization is lazy."""
+    """Scan local invoices and bank statements. OCR is opt-in and model initialization is lazy."""
 
     def __init__(
         self,
@@ -63,8 +67,8 @@ class DocumentScanner:
         rotation: int | None = None,
     ) -> ScanResult:
         """Rotation overrides automatic orientation in clockwise degrees on OCR pages."""
-        if document_type not in ("auto", "invoice"):
-            raise InvalidDocumentError("Only invoices are supported")
+        if document_type not in ("auto", "invoice", "bank_statement"):
+            raise InvalidDocumentError("Unsupported document type")
         if locale not in (None, "en-US", "en-GB"):
             raise ValueError("Supported date locales are en-US and en-GB")
         if rotation not in (None, 0, 90, 180, 270):
@@ -117,16 +121,29 @@ class DocumentScanner:
             times["native"] += (perf_counter() - before) * 1000
 
         extracting = perf_counter()
-        pages, fields, items = extract_invoice(routed_pages(), locale)
+        stream = routed_pages()
+        first = next(stream)
+        statement = statement_route(first.text, document_type)
+        documents = chain([first], stream)
+        warnings: tuple[str, ...] = ()
+        items: tuple[dict[str, Field | None], ...] = ()
+        transactions: tuple[dict[str, Field | None], ...] = ()
+        if statement:
+            pages, fields, transactions, warnings = extract_statement(documents, locale)
+        else:
+            pages, fields, items = extract_invoice(documents, locale)
         extracted = perf_counter()
         times["extract"] = max(
             0.0,
             (extracted - extracting) * 1000
             - sum(value for key, value in times.items() if key != "read"),
         )
-        checks, reasons = validate_invoice(fields, items)
+        if statement:
+            checks, reasons = validate_statement(fields, transactions, warnings)
+        else:
+            checks, reasons = validate_invoice(fields, items)
         times["validate"] = (perf_counter() - extracted) * 1000
-        total = fields["total"]
+        total = fields.get("total")
         if total and total.source == "ocr":
             angle, scores = evidence[total.page]
             if (
@@ -144,7 +161,9 @@ class DocumentScanner:
                     reasons += ("ocr_total_unresolved",)
                 times["retry"] = (perf_counter() - before) * 1000
         result = ScanResult(
-            document_type="invoice",
+            document_type="bank_statement" if statement else "invoice",
+            transactions=transactions,
+            warnings=warnings,
             pages=pages,
             fields=fields,
             line_items=items,
