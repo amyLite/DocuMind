@@ -1,0 +1,16 @@
+{
+  "pages": 2,
+  "fields": {
+    "invoice_id": ["LW-802", "LW-802", 1, 610],
+    "supplier": ["Lighthouse Works", "Lighthouse Works", 1, 570],
+    "issue_date": ["15 Apr 2026", "2026-04-15", 1, 530],
+    "currency": ["AED", "AED", 2, 610],
+    "subtotal": ["AED 1,000.00", "1000.00", 2, 610],
+    "tax": ["AED 50.00", "50.00", 2, 570],
+    "total": ["AED 1,050.00", "1050.00", 2, 510],
+    "amount_paid": ["AED 200.00", "200.00", 2, 450],
+    "balance_due": ["AED 850.00", "850.00", 2, 390]
+  },
+  "checks": {"invoice_sum": "pass", "payment_balance": "pass"},
+  "review_reasons": ["uncalibrated_policy"]
+}

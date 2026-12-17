@@ -19,9 +19,17 @@ environment. Run from the checkout root.
 python -m pytest -q
 python -m ruff check .
 python -m ruff format --check .
-python -m mypy src/documind
+python -m mypy src/documind benchmarks
 python -m build
+python examples/invoice.py
+python -m benchmarks.run
 ```
+
+Keep the synthetic PDF generator separate from the hand-reviewed JSON values.
+For M1, exercise the clean, paid and conflicting invoices without rendering or OCR.
+
+Keep benchmark PDF sources independent of CSV annotations. Preserve layout-family
+splits and use only the development split for tuning. Ignore generated reports.
 
 For packaging changes, install the wheel without extras in a fresh environment
 outside the checkout. Check dependencies and import the public SDK as in

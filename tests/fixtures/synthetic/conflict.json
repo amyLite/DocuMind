@@ -1,0 +1,14 @@
+{
+  "pages": 1,
+  "fields": {
+    "supplier": ["Juniper Office Supply", "Juniper Office Supply", 1, 630],
+    "invoice_id": ["JOS-93", "JOS-93", 1, 590],
+    "issue_date": ["May 1, 2026", "2026-05-01", 1, 550],
+    "currency": ["AED", "AED", 1, 510],
+    "subtotal": ["1,000.00", "1000.00", 1, 380],
+    "tax": ["50.00", "50.00", 1, 340],
+    "total": ["1,850.00 AED", "1850.00", 1, 280]
+  },
+  "checks": {"invoice_sum": "fail"},
+  "review_reasons": ["uncalibrated_policy", "invoice_sum_mismatch"]
+}

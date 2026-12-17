@@ -39,3 +39,6 @@ benchmarks/local/
 *.onnx
 *.safetensors
 *.pt
+
+# Generated benchmark runs
+/benchmarks/reports/*.json

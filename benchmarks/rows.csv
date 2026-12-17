@@ -1,0 +1,29 @@
+id,description,amount
+deposit,Concept,500.00
+deposit,Revisions,300.00
+binding,Hard cover,25.00
+binding,Spine,5.00
+proofs,Proof,10.00
+proofs,Proof,10.00
+maps,Map set,1000.00
+maps,Postage,50.00
+charts,Nautical chart,65.00
+rental,Lighting,120.00
+rental,Stands,30.00
+delivery,Truck,300.00
+seedlings,Fern,12.99
+seedlings,Moss,7.00
+pots,Clay pot,14.50
+fabric,Linen,180.00
+fabric,Thread,20.00
+sample,Sample card,12.00
+chairs,Chair,240.00
+chairs,Chair,240.00
+stools,Oak stool,100.00
+cable,Extension,95.00
+cable,Return,-5.00
+sensors,Humidity,1200.00
+sensors,Light,800.00
+frames,Framing,500.00
+panel,Panel,90.00
+panel,Finish,20.00

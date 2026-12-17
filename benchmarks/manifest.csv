@@ -1,0 +1,21 @@
+id,layout,split,quality,pages,locale,invoice_id,supplier,issue_date,currency,subtotal,tax,total,amount_paid,balance_due
+clean,stacked,development,clean,1,,CP-0017,Cedar Paper Studio,2026-03-12,USD,240.00,12.00,252.00,,
+conflict,stacked,development,clean,1,,JOS-93,Juniper Office Supply,2026-05-01,AED,1000.00,50.00,1850.00,,
+paid,separate_summary,development,clean,2,,LW-802,Lighthouse Works,2026-04-15,AED,1000.00,50.00,1050.00,200.00,850.00
+deposit,separate_summary,development,clean,2,,LW-906,Lighthouse Works,2026-06-13,AED,800.00,40.00,840.00,140.00,700.00
+binding,compact,development,clean,1,,0014,Reed Press,2026-02-20,GBP,30.00,6.00,36.00,,
+proofs,compact,development,faint,1,,0015,Reed Press,2026-02-22,GBP,20.00,4.00,24.00,,
+maps,landscape,development,clean,1,en-US,AT-8,Atlas Cartography,2026-03-04,USD,1050.00,52.50,1102.50,,
+charts,landscape,development,skewed,1,en-US,AT-9,Atlas Cartography,2026-04-05,USD,65.00,3.25,68.25,,
+rental,sidebar,development,clean,1,,Q-51,Quartz Rentals,2026-04-18,AED,150.00,7.50,157.50,50.00,107.50
+delivery,sidebar,development,faint,1,,Q-52,Quartz Rentals,2026-04-19,AED,300.00,15.00,315.00,315.00,0.00
+seedlings,receipt,development,clean,1,,GR-21,Grove Nursery,2026-05-06,EUR,19.99,0.00,19.99,,
+pots,receipt,development,skewed,1,,GR-22,Grove Nursery,2026-05-07,EUR,14.50,0.00,14.50,,
+fabric,split_header,calibration,clean,1,en-GB,WS-33,Weft Studio,2026-07-02,GBP,200.00,40.00,240.00,,
+sample,split_header,calibration,faint,1,en-GB,WS-34,Weft Studio,2026-07-03,GBP,12.00,2.40,14.40,,
+chairs,summary_first,calibration,clean,1,,LN-11,Linen Workshop,2026-08-15,USD,480.00,24.00,504.00,,
+stools,summary_first,calibration,skewed,1,,LN-12,Linen Workshop,2026-08-16,USD,100.00,5.00,105.00,,
+cable,boxed,test,clean,1,,BL-201,Beacon Labs,2026-09-09,EUR,90.00,18.00,108.00,,
+sensors,boxed,test,faint,1,,BL-202,Beacon Labs,2026-09-10,EUR,2000.00,400.00,2400.00,,
+frames,letterhead,test,clean,1,,FM-71,Finch Mill,2026-10-20,CAD,500.00,25.00,525.00,,
+panel,letterhead,test,skewed,1,,FM-72,Finch Mill,2026-10-21,CAD,110.00,5.50,115.50,,

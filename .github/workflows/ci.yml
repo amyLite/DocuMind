@@ -20,19 +20,20 @@ jobs:
       - run: python -m pytest -q
       - run: python -m ruff check .
       - run: python -m ruff format --check .
-      - run: python -m mypy src/documind
+      - run: python -m mypy src/documind benchmarks
       - run: python -m build
       - name: Verify wheel without extras
         run: |
           python -m venv "$RUNNER_TEMP/core"
           source "$RUNNER_TEMP/core/bin/activate"
           python -m pip install dist/*.whl
+          python -I examples/invoice.py tests/fixtures/synthetic/conflict.pdf
           cd "$RUNNER_TEMP"
           python -m pip check
           python -I - <<'PY'
           from importlib.util import find_spec
           from documind import DocumentScanner, ScanResult
           assert ScanResult.model_json_schema(mode="serialization")
-          for name in ("fastapi", "uvicorn", "paddleocr", "rapidocr", "pytesseract", "pytest"):
+          for name in ("fastapi", "uvicorn", "paddleocr", "rapidocr", "pytesseract", "pytest", "reportlab"):
               assert find_spec(name) is None, name
           PY

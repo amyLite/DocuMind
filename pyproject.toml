@@ -10,7 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
-dependencies = ["pydantic>=2.10,<3"]
+dependencies = ["pydantic>=2.10,<3", "pdfplumber>=0.11.11,<0.12"]
 
 [project.optional-dependencies]
 dev = [
@@ -18,13 +18,25 @@ dev = [
     "mypy>=1.13",
     "pytest>=8",
     "ruff>=0.9",
+    "reportlab>=4.2,<5",
 ]
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/documind"]
 
 [tool.hatch.build.targets.sdist]
-include = ["/src/documind", "/tests/unit", "/README.md", "/LICENSE", "/pyproject.toml"]
+include = [
+    "/src/documind",
+    "/benchmarks/*.py",
+    "/benchmarks/*.csv",
+    "/tests/unit",
+    "/tests/integration",
+    "/tests/fixtures/synthetic",
+    "/examples/invoice.py",
+    "/README.md",
+    "/LICENSE",
+    "/pyproject.toml",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
