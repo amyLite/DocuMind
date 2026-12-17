@@ -63,9 +63,19 @@ def test_synthetic_invoices(name: str, monkeypatch: pytest.MonkeyPatch) -> None:
             page = doc.pages[number - 1]
             left, top, right, bottom = field.bbox
             assert top < 1 - baseline / page.height < bottom
-            assert 0.5 < left < right < 1
+            if key == "tax_rate":
+                assert 0 < left < right < 0.5  # The rate is embedded in the VAT label.
+            else:
+                assert 0.5 < left < right < 1
+            # Avoid including a touching glyph (e.g. a closing parenthesis)
+            # when normalized coordinates round-trip to PDF points.
             crop = page.crop(
-                (left * page.width, top * page.height, right * page.width, bottom * page.height)
+                (
+                    left * page.width + 0.001,
+                    top * page.height,
+                    right * page.width - 0.001,
+                    bottom * page.height,
+                )
             )
             assert crop.extract_text() == raw
 

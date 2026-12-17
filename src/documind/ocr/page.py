@@ -4,6 +4,7 @@ import re
 from collections.abc import Iterator
 from typing import Literal, Protocol
 
+from ..ingest.geometry import Token
 from ..schemas import BoundingBox, Span
 from .base import Word
 from .preprocess import Transform
@@ -13,6 +14,8 @@ class SearchPage(Protocol):
     number: int
     text: str
     method: Literal["native", "ocr", "mixed"]
+
+    def table_words(self) -> Iterator[Token]: ...
 
     def find(self, pattern: str, group: int = 1) -> Iterator[Span]: ...
 
@@ -43,6 +46,25 @@ class OcrPage:
         self.labels = [" ".join(w.text for w in row) for row in self.rows]
         self.text = (native.text + "\n" if native else "") + "\n".join(self.labels)
         self.scores: dict[BoundingBox, float] = {}
+
+    def table_words(self) -> Iterator[Token]:
+        if self.native:
+            yield from self.native.table_words()
+        width, height = self.transform.processed
+        x, y, right, bottom = self.transform.region
+        for row in self.rows:
+            for word in row:
+                box = self.transform.inverse(word.box)
+                if box[0] >= box[2] or box[1] >= box[3]:
+                    continue
+                left, top, end, base = word.box
+                layout = (
+                    x + left / width * (right - x),
+                    y + top / height * (bottom - y),
+                    x + end / width * (right - x),
+                    y + base / height * (bottom - y),
+                )
+                yield Token(Span(raw=word.text, page=self.number, bbox=box, source="ocr"), layout)
 
     def find(self, pattern: str, group: int = 1) -> Iterator[Span]:
         if self.native:

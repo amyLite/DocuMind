@@ -1,0 +1,261 @@
+"""Synthetic cross-industry labels, document layout and conflicting evidence."""
+
+from datetime import date
+from decimal import Decimal
+from io import BytesIO
+
+import pytest
+from PIL import Image
+from reportlab.pdfgen.canvas import Canvas
+
+from documind import DocumentScanner, ScanResult
+from documind.ocr.base import Word
+
+
+def document(*pages):
+    stream = BytesIO()
+    canvas = Canvas(stream, pagesize=(600, 800))
+    for page in pages:
+        for x, y, text in page:
+            canvas.drawString(x, y, text)
+        canvas.showPage()
+    canvas.save()
+    return stream.getvalue()
+
+
+def test_school_invoice_with_conflicting_footer_and_parallel_columns():
+    data = document(
+        [
+            (35, 755, "School Name:"),
+            (400, 755, "FEE INVOICE"),
+            (35, 738, "Orchard School"),
+            (35, 720, "Tel: +1 555 0101 | Email: hello@example.org"),
+            (35, 650, "Student Name:"),
+            (170, 650, "Sample Student"),
+            (320, 650, "Invoice No:"),
+            (470, 650, "INV-05"),
+            (35, 630, "Grade / Class:"),
+            (170, 630, "Grade 4, Term 2"),
+            (320, 630, "Invoice Date:"),
+            (470, 630, "2026-05-01"),
+            (35, 610, "Academic Year:"),
+            (170, 610, "2026 - 2027"),
+            (320, 610, "Due Date:"),
+            (470, 610, "May 31, 2026"),
+            (35, 590, "Student ID:"),
+            (170, 590, "00017"),
+            (320, 590, "Currency:"),
+            (470, 590, "USD"),
+            (35, 540, "Description"),
+            (310, 540, "Term"),
+            (470, 540, "Amount"),
+            (35, 520, "Lab: materials"),
+            (310, 520, "Annual"),
+            (470, 520, "15.00"),
+            (350, 450, "Subtotal: 15.00"),
+            (350, 425, "VAT (0%): 0.00"),
+            (350, 400, "Total Due: USD 15.00"),
+            (35, 30, "OTHER ACADEMY - EAST | Official Statement"),
+        ]
+    )
+    result = DocumentScanner().scan(data)
+    fields = result.fields
+    expected = {
+        "school_name": "Orchard School",
+        "school_phone": "+1 555 0101",
+        "school_email": "hello@example.org",
+        "student_id": "00017",
+        "student_name": "Sample Student",
+        "grade": "Grade 4",
+        "term": "Term 2",
+        "academic_year": "2026 - 2027",
+        "invoice_id": "INV-05",
+        "issue_date": date(2026, 5, 1),
+        "due_date": date(2026, 5, 31),
+        "tax_rate": "0%",
+        "tax": Decimal("0"),
+        "balance_due": Decimal("15"),
+    }
+    for key, value in expected.items():
+        field = fields[key]
+        assert field.value == value, key
+        assert field.page == 1 and field.source == "native"
+    assert fields["student_id"].bbox[2] < fields["currency"].bbox[0]
+    assert fields["grade"].bbox[2] < fields["term"].bbox[0]
+    assert fields["total"] is None and "lab" not in fields
+    assert fields["supplier"].raw == fields["school_name"].raw
+    assert fields["supplier"].value is None
+    (footer,) = fields["supplier"].candidates
+    assert footer.raw == "OTHER ACADEMY" and footer.bbox[1] > 0.9
+    assert "conflicting_supplier" in result.review_reasons
+    assert result.status == "review"
+    assert result.line_items[0]["term"].value == "Annual"
+    assert ScanResult.model_validate_json(result.model_dump_json()) == result
+
+
+def test_unlabeled_clinic_header_and_arbitrary_fields():
+    result = DocumentScanner().scan(
+        document(
+            [
+                (40, 760, "Meadow Clinic"),
+                (410, 760, "INVOICE"),
+                (40, 700, "Invoice ID: MC-001"),
+                (350, 700, "Due Date: 03/04/2026"),
+                (40, 665, "Bill to: Orchard School"),
+                (40, 635, "Patient Ref: 0002"),
+                (320, 635, "Visit Type: Follow-up"),
+                (40, 610, "Insurance Plan:"),
+                (40, 590, "Sample Gold"),
+                (40, 565, "Care Unit / Wing: North 2"),
+                (40, 540, "Record URL: https://example.org/a"),
+                (40, 520, "Total USD 45.00"),
+                (40, 30, "MEADOW CLINIC"),
+            ]
+        )
+    )
+    fields = result.fields
+    assert fields["supplier"].value == "Meadow Clinic"
+    assert not fields["supplier"].candidates
+    assert fields["invoice_id"].value == "MC-001"
+    assert fields["customer"].value == "Orchard School"
+    assert fields["patient_ref"].value == "0002"
+    assert fields["visit_type"].value == "Follow-up"
+    assert fields["care_unit_wing"].value == "North 2"
+    assert fields["record_url"].value == "https://example.org/a"
+    assert fields["insurance_plan"].raw == "Sample Gold"
+    assert fields["due_date"].kind == "date" and fields["due_date"].value is None
+    assert "ambiguous_due_date" in result.review_reasons
+
+
+def test_utility_multiple_pages_conflicts_and_wrapped_addresses():
+    address = [(40, 650, "Service Address:"), (210, 650, "Unit 12"), (210, 635, "North Street")]
+    result = DocumentScanner().scan(
+        document(
+            [
+                (40, 760, "Invoice"),
+                (40, 710, "Provider Name: River Utilities"),
+                (40, 680, "Meter Serial: 001-A"),
+                *address,
+                (40, 580, "Billing Cycle: May"),
+                (40, 550, "Total: USD 9.00"),
+            ],
+            [
+                (40, 760, "Invoice"),
+                (40, 680, "Meter Serial: 001-B"),
+                *address,
+                (40, 580, "Billing Cycle: May"),
+                (40, 550, "Total: USD 9.00"),
+            ],
+        )
+    )
+    fields = result.fields
+    assert fields["supplier"].value == "River Utilities"
+    assert fields["service_address"].value == "Unit 12 North Street"
+    assert fields["service_address"].additional_spans[0].raw == "North Street"
+    assert fields["billing_cycle"].value == "May"
+    assert fields["meter_serial"].value is None
+    assert fields["meter_serial"].raw == "001-A"
+    (alternative,) = fields["meter_serial"].candidates
+    assert alternative.raw == "001-B" and alternative.page == 2
+    assert "conflicting_meter_serial" in result.review_reasons
+    assert fields["total"].value == Decimal("9.00")
+
+
+def test_blank_and_reserved_labels_cannot_supply_other_fields():
+    result = DocumentScanner().scan(
+        document(
+            [
+                (40, 760, "Invoice"),
+                (40, 720, "Bill to:"),
+                (40, 705, "Example Hospital"),
+                (40, 660, "Referral:"),
+                (40, 640, "Policy Number: 00011"),
+                (40, 610, "Tax Included: no"),
+                (40, 590, "Discount Included: no"),
+                (40, 570, "Currency: $"),
+                (40, 540, "Subtotal: 12.00"),
+                (40, 510, "VAT: 1.00"),
+                (40, 480, "Total: 13.00"),
+            ]
+        )
+    )
+    assert result.fields["supplier"] is None
+    assert result.fields["customer"].value == "Example Hospital"
+    assert "referral" not in result.fields
+    assert result.fields["currency"].value is None
+    assert result.checks[0].outcome == "unknown"
+    assert result.fields["tax_included"] is None
+    assert result.fields["discount_included"] is None
+
+
+class LabelEngine:
+    name = "label-test"
+    version = "1"
+
+    def recognize(self, image, *, single_line=False):
+        w, h = image.size
+        return [
+            Word(text, (x * w, y * h, (x + 0.2) * w, (y + 0.03) * h), 0.99)
+            for text, x, y in [
+                ("Invoice", 0.1, 0.1),
+                ("Reference Code:", 0.1, 0.25),
+                ("ABC-12", 0.1, 0.30),
+                ("Zone: East", 0.6, 0.30),
+            ]
+        ]
+
+
+def test_rotated_ocr_details_use_original_coordinates():
+    image = BytesIO()
+    Image.new("RGB", (280, 320), "white").save(image, format="PNG")
+    result = DocumentScanner(ocr=LabelEngine()).scan(image.getvalue(), rotation=90)
+    ref = result.fields["reference_code"]
+    assert ref.value == "ABC-12" and ref.source == "ocr"
+    assert ref.bbox == pytest.approx((0.30, 0.70, 0.33, 0.90))
+    assert result.fields["zone"].value == "East"
+
+
+def test_school_contact_scope_stops_at_customer_block():
+    result = DocumentScanner().scan(
+        document(
+            [
+                (40, 770, "Invoice"),
+                (40, 750, "School Name: North School"),
+                (40, 730, "Email: office@example.org"),
+                (40, 710, "Bill to: Client Name"),
+                (40, 690, "Company Name: Example LLC"),
+                (40, 670, "Email: client@example.org"),
+                (40, 620, "Postal Address:"),
+                (40, 600, "Flat 4"),
+                (40, 585, "Example Road"),
+            ]
+        )
+    )
+    fields = result.fields
+    assert fields["school_email"].value == "office@example.org"
+    assert fields["email"].value == "client@example.org"
+    assert fields["company_name"].value == "Example LLC"
+    assert fields["supplier"].value == "North School"
+    assert fields["postal_address"].value == "Flat 4 Example Road"
+    assert fields["postal_address"].additional_spans[0].raw == "Example Road"
+
+
+def test_fee_invoice_title_is_not_the_multiline_supplier():
+    fields = (
+        DocumentScanner()
+        .scan(
+            document(
+                [
+                    (40, 760, "Supplier:"),
+                    (410, 760, "Fee Invoice"),
+                    (40, 740, "Lakeside Learning Centre"),
+                    (40, 710, "VAT Rate: 5%"),
+                    (40, 680, "Total Due: USD 10.50"),
+                ]
+            )
+        )
+        .fields
+    )
+    assert fields["supplier"].value == "Lakeside Learning Centre"
+    assert fields["tax_rate"].value == "5%" and "vat_rate" not in fields
+    assert fields["total"] is None

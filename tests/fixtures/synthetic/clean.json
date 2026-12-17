@@ -5,6 +5,7 @@
     "invoice_id": ["CP-0017", "CP-0017", 1, 590],
     "issue_date": ["2026-03-12", "2026-03-12", 1, 550],
     "currency": ["USD", "USD", 1, 510],
+    "customer": ["Sample Customer", "Sample Customer", 1, 470],
     "subtotal": ["240.00", "240.00", 1, 350],
     "tax": ["12.00", "12.00", 1, 310],
     "total": ["USD 252.00", "252.00", 1, 250]

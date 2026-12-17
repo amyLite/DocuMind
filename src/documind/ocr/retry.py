@@ -19,7 +19,7 @@ def retry_total(data: bytes, total: Field, engine: OcrEngine, angle: float) -> t
     crop = rotate(render(data, total.page, region, dpi=400), angle)
     words = engine.recognize(crop, single_line=True)
     raw = " ".join(w.text for w in sorted(words, key=lambda w: w.box[0])).strip()
-    amount, code = parse_amount(raw)
+    amount, code = parse_amount(raw, total.currency)
     if not raw:
         return total, Check(id="ocr_total_retry", outcome="unknown")
     if amount is not None and amount == total.value and (not code or code == total.currency):

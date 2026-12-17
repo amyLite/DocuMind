@@ -1,22 +1,27 @@
 # DocuMind
 
-DocuMind extracts headers and financial totals from English invoices in PDFs,
+DocuMind extracts headers, line items and totals from English invoices in PDFs,
 PNGs and JPEGs. It runs locally and returns JSON with the source text, page
 number and bounding box for each observed value.
 
-**M3 adds offline OCR for scanned invoices.** Individual charges such as
-tuition and book fees are planned for M4. In M3, `line_items` stays empty
-even when OCR can read the words in the table.
+**M5 adds a local invoice review app.** Upload a file, select a field to
+highlight its source, apply corrections and download JSON or CSV.
 
-[Application workflow](#application-workflow) · [Quick start](#run-locally) · [Scan a file](#scan-your-own-file) ·
-[Check OCR usage](#check-which-pages-used-ocr) · [OCR benchmark](#compare-ocr-engines) ·
+Individual charges such as
+tuition and book fees appear in `line_items` when their table is recognized.
+DocuMind checks the amounts against printed subtotals, discounts, fees and tax.
+It also discovers labeled details such as student IDs, meter numbers and
+patient references, and flags conflicting supplier names.
+
+[Application workflow](#application-workflow) · [Local review app](#local-review-app) · [SDK setup](#run-locally) · [Scan a file](#scan-your-own-file) ·
+[Line items](#inspect-line-items) · [Check OCR usage](#check-which-pages-used-ocr) · [OCR benchmark](#compare-ocr-engines) ·
 [Digital benchmark](#digital-pdf-benchmark) · [Development plan](docs/plan.md)
 
 ## Application workflow
 
-This diagram shows the **planned end-to-end application**. Today, M3 returns
-JSON with `status: review` for every completed scan. The review screen, bank
-statement parser and automatic acceptance are planned for later releases.
+This diagram shows the **planned end-to-end application**. Today, M5 returns
+JSON with `status: review` for every completed scan. Bank statements and automatic
+acceptance are planned for later releases.
 
 ```mermaid
 flowchart TD
@@ -65,8 +70,8 @@ flowchart TD
 
 Automatic acceptance requires a supported layout, unambiguous required fields,
 passing financial checks and confidence calibrated for that document type.
-Both outcomes return JSON with source evidence. The review screen will preserve
-the original values alongside edits and mark unresolved exports as drafts.
+Both outcomes return JSON with source evidence. The review screen preserves
+the original values alongside edits and marks exports as drafts by default.
 The optional local vision step depends on benchmark results.
 
 <details>
@@ -75,6 +80,112 @@ The optional local vision step depends on benchmark results.
 <img width="842" alt="DocuMind architecture" src="https://github.com/user-attachments/assets/71d4bf5d-0215-47b0-b545-75ec0264324d" />
 
 </details>
+
+## Local review app
+
+The app runs on your computer. The Python SDK remains usable without a web
+server. Use Python 3.11+ and Node.js 22.19+ on macOS or Linux. From the checkout
+root, create the virtual environment if needed, then install and build once.
+
+```sh
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[server,ocr]'
+python -m apps.api.schema
+npm --prefix apps/web ci
+npm --prefix apps/web run build
+python -m apps.api
+```
+
+Open [DocuMind on localhost](http://127.0.0.1:8000). For future runs, activate
+the environment and run `python -m apps.api`. Stop it with Ctrl+C. Installation
+requires internet access. The compiled client, fonts and PDF viewer run locally.
+For selectable-text PDFs only, install `.[server]`. The UI reports when the
+optional RapidOCR runtime or verified assets are unavailable.
+
+### Try the review flow
+
+1. Choose **Total mismatch** or upload one PDF, PNG or JPEG. **Help** includes
+   a date format setting for ambiguous slash dates.
+2. Select **Invoice total mismatch**. The left pane highlights the printed AED
+   1,850.00. Check the source at a different zoom or use the page arrows.
+3. Enter `1050.00` and click **Apply**. The synthetic invoice's AED 1,000.00
+   subtotal and AED 50.00 tax now reconcile. **Checks** shows the result.
+   Select the edited field and choose **Reset** to restore the original.
+4. **Export** downloads draft JSON unless you confirm human review. JSON
+   contains the original scan, effective values, checks and corrections.
+   **Line items CSV** is available for invoices with rows. The CSV retains
+   original cell values, signed numbers and correction details, and escapes
+   formula-like text. Try the **Line items** sample to see it.
+5. **Clear** discards the in-memory session and releases the preview.
+   Exports already downloaded remain on your device.
+
+Use Tab or arrow keys to navigate field buttons, Enter to edit or apply, and
+Escape to close an editor. An applied edit clears prior review confirmation.
+Human review never changes the SDK's machine status to `accepted`.
+
+### Local HTTP API
+
+The app and API share one loopback origin. See the
+[OpenAPI document](http://127.0.0.1:8000/openapi.json) while the server runs.
+Regenerate the schema and rebuild the web client after API contract changes.
+
+```sh
+curl -fsS http://127.0.0.1:8000/health/live
+curl -fsS http://127.0.0.1:8000/health/ready
+curl -fsS -F file=@tests/fixtures/synthetic/conflict.pdf -F document_type=invoice \
+  http://127.0.0.1:8000/v1/scan
+```
+
+`POST /v1/scan` accepts one multipart file, optional `document_type` (`auto`
+or `invoice`) and optional `locale` (`en-US` or `en-GB`). It returns a standard
+SDK `ScanResult`. `POST /v1/validate` takes JSON containing the original
+`result` and a list of `edits`. Each edit has a `field`, a string `value` and an
+optional zero-based `row` for a line item. Send all current edits on each request.
+Use ISO dates and decimal amounts. An empty list restores the scan's values.
+The equivalent SDK call is `review_invoice(result, [Edit(field="total", value="1050.00")])`.
+Evidence supplied by clients is untrusted. Re-scan the file before any automated posting.
+
+The local service accepts one scan at a time. It checks signatures, limits files
+to 15 MB and 10 pages, and limits raster decoding to 16 megapixels. It runs
+each scan in a separate process with a 60-second deadline and monitored 1.5 GB
+resident memory limit. The server keeps uploads in memory, clears private job
+directories and disables caching. It rejects cross-origin browser requests.
+Use trusted files on a single-user machine. The worker runs as your local user.
+Keep the server on loopback. No authentication or shared hosting is provided.
+
+| HTTP status | Meaning |
+|---|---|
+| 413 | File, page, pixel, memory or review size limit exceeded |
+| 415 | Unsupported format |
+| 422 | Unreadable or encrypted invoice, invalid edit or malformed input |
+| 429 | Scanner busy |
+| 503 | Required local OCR engine unavailable |
+| 504 | Scan timeout |
+
+### Browser and API tests
+
+With the project environment active, run the following after building the app.
+
+```sh
+python -m pip install -e '.[dev,server,ocr]'
+python -m pytest -q tests apps/api/tests
+cd apps/web
+npx playwright install chromium
+npm test
+```
+
+Use `CHROME_CHANNEL=chrome npm test` with an existing Chrome installation
+instead of downloading Chromium. Tests launch a temporary loopback server.
+
+### Optional container
+
+From the checkout root, run `docker compose -f deploy/compose.yaml up --build`.
+The default container supports native PDFs. Set `DOCUMIND_EXTRAS=server,ocr`
+before building to include RapidOCR. The non-root service exposes only
+`127.0.0.1:8000`, uses a read-only root filesystem and a temporary memory-backed
+work directory. Stop it with `docker compose -f deploy/compose.yaml down`.
+Use `docker-compose` on systems with the standalone Compose binary.
 
 ## Run locally
 
@@ -174,7 +285,73 @@ The command above replaces that file on each run. Results contain document text.
 Keep them private. Git ignores `outputs/` and local PDFs and images outside the
 synthetic fixture directory.
 
-### How M3 processes a page
+### Inspect invoice details
+
+Open the JSON under `fields` or print the observed values and alternatives
+directly. Replace the sample path with `examples/invoice.pdf` for a local file.
+
+```sh
+python - <<'PY'
+from documind import DocumentScanner
+
+result = DocumentScanner(ocr="rapidocr").scan("tests/fixtures/synthetic/paid.pdf")
+for key, field in result.fields.items():
+    if field is None:
+        continue
+    print(key, field.value, "page", field.page)
+    if field.candidates:
+        print("  Check", field.raw, "against", [s.raw for s in field.candidates])
+print(result.review_reasons)
+PY
+```
+
+The sample includes `due_date` (`2026-05-15`) and `tax_rate` (`5%`). Short
+English labels followed by a colon can add keys to `fields`. For example,
+“Meter Serial” becomes `meter_serial`. Custom text values preserve leading
+zeros. A value can appear beside the label or directly below it. The scanner
+uses column positions to separate neighboring fields and keeps source boxes
+for each observation. An OCR phrase can share a single box across several words.
+
+School invoices can include `school_name`, `school_phone`, `school_email`,
+`student_name`, `student_id`, `academic_year`, `grade` and `term`. The invoice
+term is independent of each charge's term in `line_items`. Use `fields.get(key)`
+for optional details. Keep the output private as it can include personal data.
+
+DocuMind looks for an issuer in the header and checks recognizable organization
+names in the footer. Different names leave `supplier.value` null, retain the
+first observation in `raw` and the alternatives in `candidates`, and add
+`conflicting_supplier`. An explicit `school_name` remains available separately.
+The same review rule applies to conflicting observations of a custom field.
+
+### Inspect line items
+
+Run this example from the project root. Replace the sample path with
+`examples/invoice.pdf` to check a local invoice.
+
+```sh
+python - <<'PY'
+from documind import DocumentScanner
+
+result = DocumentScanner(ocr="rapidocr").scan("tests/fixtures/synthetic/binding.pdf")
+for row in result.line_items:
+    description, amount = row["description"], row["amount"]
+    print(description.value if description else None, amount.value if amount else None)
+print([(check.id, check.outcome) for check in result.checks])
+PY
+```
+
+The sample prints `Hard cover 25.00` and `Spine 5.00`. Both `items_sum` and
+`invoice_sum` pass. Use `python examples/invoice.py tests/fixtures/synthetic/binding.pdf`
+to see each cell's raw text, normalized value, page, source and box.
+
+The scanner uses column headings and positions, skips repeated headers and
+keeps repeated purchases. A wrapped description has a combined `value` and
+separate source regions in `additional_spans`. Each row includes `description`
+and `amount`. Other recognized columns include `quantity`, `unit_price`,
+`discount`, `fees`, `net_amount`, `tax` and `term`. Quantity is a numeric text
+value. An empty cell is null. An empty `line_items` means no rows were detected.
+
+### How DocuMind processes a page
 
 The scanner verifies model files against [the SHA-256 manifest](models/manifest.json)
 before use. Scanning works offline without a server or API key.
@@ -218,11 +395,22 @@ arithmetic checks require review. Accuracy and confidence have yet to be calibra
 
 - `invoice_id`, `supplier`, `issue_date`, `currency` and `total` are the required
   fields. A missing value adds a review reason.
-- `invoice_sum` checks whether subtotal plus tax equals the printed gross total.
-  `payment_balance` checks whether the payment plus balance equals that total.
-  Both compare exact decimal values in the same currency without rounding.
-  Missing evidence yields `unknown`. In the conflict example, the printed AED
-  1,850.00 is retained and `invoice_sum_mismatch` is reported.
+- `items_sum` compares the signed row amounts with the printed subtotal. When
+  net and gross columns are both present, it uses net for a tax-exclusive subtotal.
+  `item_1_amount` checks quantity times unit price, less the line discount plus
+  fees. `item_1_gross` checks printed net plus tax against the line total.
+- `invoice_sum` checks the gross total after discounts, fees and tax. Discounts
+  of either sign are deductions. Labels such as “Net after discount” and
+  “Subtotal incl. VAT” prevent double counting. If subtotal and net are both
+  printed, `net_sum` checks the adjusted subtotal against net. A single net
+  figure is reported as `subtotal`.
+- `payment_balance` compares the payment plus balance with the gross total.
+  “Total due” is a balance. A missing gross total stays null.
+- Calculations use Decimal. Computed line amounts round once at currency
+  precision, with halfway cases rounded away from zero (`ROUND_HALF_UP`).
+  Other checks compare exact amounts in one currency. Missing or ambiguous
+  evidence yields `unknown`. Mismatches retain the original amounts and add
+  review reasons such as `invoice_sum_mismatch`.
 - Pages start at 1. Boxes use normalized left, top, right and bottom coordinates
   from the upper left of the input page.
 - A field's `kind` distinguishes text, money and dates. JSON preserves amounts as
@@ -235,10 +423,13 @@ arithmetic checks require review. Accuracy and confidence have yet to be calibra
 ## Extraction limits
 
 - Use one English invoice per PDF, with a visible invoice heading or invoice
-  label and one label/value pair per line. Unlabeled business names, complex
-  columns, discounts and tax-inclusive calculations can produce incomplete results.
-- Use three-letter currency codes, decimal points, up to two fractional digits
-  and optional comma thousands separators. Currency symbols alone are ambiguous.
+  label and one summary label/value pair per line. Unlabeled names, tables
+  without recognizable headings and tightly spaced columns can cause omissions.
+  Percentage-only adjustments and ambiguous tax treatment require review.
+- Use three-letter currency codes and decimal points. Comma grouping requires
+  an explicit decimal point, as in `1,234.00`. Values like `1,234` stay unresolved.
+  Precision defaults to two fractional digits. JPY, KRW, VND, CLP and ISK use
+  zero. BHD, KWD, OMR, JOD, TND, IQD and LYD use three.
 - ISO dates, common English month names and slash dates are supported. Pass
   `locale="en-US"` or `locale="en-GB"` to resolve ambiguous numeric dates.
 - Without an OCR adapter, an image-only page raises `EngineUnavailableError`.
@@ -315,7 +506,7 @@ for name, run in report["engines"].items():
 PY
 ```
 
-One local Apple Silicon run produced the following results. The 60 critical
+One M3 Apple Silicon run produced the following results. The 60 critical
 fields are five expected values on each of 12 invoices. The three cropped
 totals are scored separately.
 
@@ -342,14 +533,21 @@ python -m benchmarks.run
 ```
 
 The terminal shows document outcomes, field accuracy, row matches, warm p95
-latency and the report path. For example, the M2 baseline on 20 synthetic
+latency and the report path. For example, an M4 run on 20 synthetic
 invoices produced these counts. Timing varies by machine.
 
 ```text
-critical_fields: 87/100 (87.0%)
-all_fields: 135/148 (91.2%)
-Rows: 0/28 correct, 0 predicted
+critical_fields: 98/100 (98.0%)
+all_fields: 146/148 (98.6%)
+Rows: 28/28 correct, 28 predicted
 ```
+
+M2 predicted no rows on this set. In a separate M4 RapidOCR run on the 12
+rasterized development invoices, 15 of 15 annotated rows and 60 of 60
+critical fields matched. These counts describe the synthetic fixtures only.
+The benchmark scores the annotated fields and rows. Separate
+[integration tests](tests/integration/test_invoice_details.py) cover custom
+labels, source regions and supplier conflicts.
 
 ### Inspect the saved report locally
 
@@ -404,8 +602,8 @@ still have selectable text and do not measure OCR performance.
 - **Rows** compare description and signed amount at each printed row position
   in [rows.csv](benchmarks/rows.csv). Repeated purchases count separately.
   The report includes precision, recall, amount accuracy, sign accuracy and
-  whole-table accuracy. The scanner currently returns no line items, so recall
-  is zero. Undefined ratios such as precision with no predictions are null.
+  whole-table accuracy. Undefined ratios such as precision with no predictions
+  are null.
 - **Timing** uses one worker, up to five warm-up documents and three shuffled
   passes with seed 42. Set `--passes` and `--seed` to change these. Accuracy
   counts each invoice once, on the first measured pass. Timing includes all

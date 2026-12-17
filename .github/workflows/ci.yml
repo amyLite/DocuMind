@@ -47,3 +47,25 @@ jobs:
           python-version: "3.11"
       - run: python -m pip install -e '.[dev,ocr]'
       - run: python -m pytest -q tests/integration/test_ocr.py
+
+  local-app:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: python -m pip install -e '.[dev,server,ocr]'
+      - run: python -m pytest -q apps/api/tests tests/unit/test_review.py
+      - run: python -m apps.api.schema
+      - run: npm ci
+        working-directory: apps/web
+      - run: npm run build
+        working-directory: apps/web
+      - run: npx playwright install --with-deps chromium
+        working-directory: apps/web
+      - run: npm test
+        working-directory: apps/web

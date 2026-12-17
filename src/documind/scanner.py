@@ -117,14 +117,14 @@ class DocumentScanner:
             times["native"] += (perf_counter() - before) * 1000
 
         extracting = perf_counter()
-        pages, fields = extract_invoice(routed_pages(), locale)
+        pages, fields, items = extract_invoice(routed_pages(), locale)
         extracted = perf_counter()
         times["extract"] = max(
             0.0,
             (extracted - extracting) * 1000
             - sum(value for key, value in times.items() if key != "read"),
         )
-        checks, reasons = validate_invoice(fields)
+        checks, reasons = validate_invoice(fields, items)
         times["validate"] = (perf_counter() - extracted) * 1000
         total = fields["total"]
         if total and total.source == "ocr":
@@ -132,7 +132,10 @@ class DocumentScanner:
             if (
                 total.value is None
                 or scores[total.bbox] < 0.85
-                or any(check.outcome == "fail" for check in checks)
+                or any(
+                    check.id in ("invoice_sum", "payment_balance") and check.outcome == "fail"
+                    for check in checks
+                )
             ):
                 before = perf_counter()
                 fields["total"], check = retry_total(data, total, self._engine(total.page), angle)
@@ -144,6 +147,7 @@ class DocumentScanner:
             document_type="invoice",
             pages=pages,
             fields=fields,
+            line_items=items,
             checks=checks,
             review_reasons=reasons,
             engine_versions=engines,

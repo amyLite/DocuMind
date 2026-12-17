@@ -6,10 +6,12 @@ from datetime import date, datetime
 from ...ocr.page import SearchPage
 from ...schemas import Span
 
+INVOICE_TITLE = r"(?:(?:tax|fee|sales|commercial) +)?invoice"
 LABELS = {
     "invoice_id": r"invoice +(?:number|no\.?|id)|invoice *#",
     "supplier": r"supplier(?: +name)?|vendor(?: +name)?|from|seller",
     "issue_date": r"invoice +date|issue +date|date +issued|^date",
+    "due_date": r"(?:payment +)?due +date|pay +by",
     "currency": r"(?:invoice +)?currency",
 }
 
@@ -24,11 +26,13 @@ def header_spans(page: SearchPage) -> dict[str, list[Span]]:
         if key != "supplier":
             prefix = rf"(?:{prefix}|(?<= )(?:{label}) *: *)"
         pattern = rf"{prefix}({value}) *$"
-        found[key] = list(page.find(pattern))
+        found[key] = [
+            span for span in page.find(pattern) if not re.fullmatch(INVOICE_TITLE, span.raw, re.I)
+        ]
     return found
 
 
-def issue_date(raw: str, locale: str | None) -> date | None:
+def parse_date(raw: str, locale: str | None) -> date | None:
     for fmt in ("%Y-%m-%d", "%d %b %Y", "%d %B %Y", "%B %d, %Y", "%b %d, %Y"):
         try:
             return datetime.strptime(raw, fmt).date()

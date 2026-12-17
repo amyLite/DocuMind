@@ -1,0 +1,120 @@
+import { test, expect } from '@playwright/test'
+import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+
+const fixture = (name: string) => resolve('../../tests/fixtures/synthetic', name)
+test.beforeEach(async ({ page, baseURL }) => {
+  await page.route('**/*', (route) => {
+    if (
+      route
+        .request()
+        .url()
+        .startsWith(baseURL + '/')
+    )
+      return route.continue()
+    return route.abort()
+  })
+  await page.goto('/')
+})
+
+test('select and fix the mismatch, export with evidence, reset and clear', async ({ page }) => {
+  await page.locator('input[type=file]').setInputFiles(fixture('conflict.pdf'))
+  await page.getByText('Invoice total mismatch').click()
+  const mark = page.getByTestId('highlight')
+  await expect(mark).toBeVisible()
+  for (const zoom of [100, 125]) {
+    if (zoom === 125) await page.getByRole('button', { name: 'Zoom in' }).click()
+    const box = await mark.boundingBox(),
+      canvas = await page.locator('canvas').boundingBox()
+    expect((box!.y + box!.height / 2 - canvas!.y) / canvas!.height).toBeCloseTo(1 - 280 / 800, 1)
+    expect((box!.x + box!.width - canvas!.x) / canvas!.width).toBeCloseTo(550 / 600, 2)
+  }
+  const input = page.getByLabel('Edit Total', { exact: true })
+  await input.fill('1050.00')
+  await page.getByRole('button', { name: 'Apply' }).click()
+  await expect(page.getByText(/No mismatches found/)).toBeVisible()
+  await page.getByRole('button', { name: 'Checks' }).click()
+  await expect(page.locator('.check.pass')).toContainText('Invoice total')
+  await page.getByRole('button', { name: 'Export' }).click()
+  await page.getByRole('checkbox').check()
+  const downloaded = page.waitForEvent('download')
+  await page.getByText('Download JSON').click()
+  const file = await downloaded
+  expect(file.suggestedFilename()).toBe('invoice-reviewed.json')
+  const data = JSON.parse(await readFile(await file.path(), 'utf8'))
+  expect(data.status).toBe('review')
+  expect(data.original.fields.total.value).toBe('1850.00')
+  expect(data.fields.total).toBe('1050.00')
+  expect(data.corrections[0].source).toBe('human')
+  await page.getByRole('button', { name: 'Fields' }).click()
+  await page.getByText('1050.00', { exact: true }).click()
+  await page.getByText('Reset', { exact: true }).click()
+  await expect(page.getByText('Invoice total mismatch')).toBeVisible()
+  await page.getByRole('button', { name: 'Clear session' }).click()
+  await expect(page.getByText('Choose file')).toBeVisible()
+  await expect(page.locator('canvas')).toHaveCount(0)
+  expect(await page.evaluate(() => localStorage.length + sessionStorage.length)).toBe(0)
+})
+
+test('safe filenames, safe CSV, signed line edits and keyboard navigation', async ({ page }) => {
+  await page.locator('input[type=file]').setInputFiles({
+    name: '<img onerror=alert(1)>.pdf',
+    mimeType: 'application/pdf',
+    buffer: await readFile(fixture('binding.pdf')),
+  })
+  await expect(page.locator('.filebar img')).toHaveCount(0)
+  await page.getByRole('button', { name: /Line items/ }).click()
+  await page.getByText('Hard cover', { exact: true }).click()
+  await page.getByLabel('Edit Description').fill('=1+1')
+  await page.keyboard.press('Enter')
+  await expect(page.getByText('=1+1', { exact: true })).toBeVisible()
+  await page.locator('.cellbutton').first().focus()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  await page.getByLabel('Edit Amount', { exact: true }).fill('-25.00')
+  await page.getByText('Apply', { exact: true }).click()
+  await expect(page.getByText('Line items subtotal mismatch')).toBeVisible()
+  await page.getByRole('button', { name: 'Export' }).click()
+  const downloaded = page.waitForEvent('download')
+  await page.getByText('Line items CSV').click()
+  const file = await downloaded
+  expect(file.suggestedFilename()).toBe('invoice-draft.csv')
+  const csv = await readFile(await file.path(), 'utf8')
+  expect(csv.split('\r\n')).toHaveLength(3)
+  expect(csv).toContain('"\'=1+1"')
+  expect(csv).toContain(',-25.00,')
+  expect(csv).toContain('Hard cover')
+})
+
+test('demo selects evidence on the second page at mobile width', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByText('Multiple pages', { exact: true }).click()
+  await page.getByText('1050.00', { exact: true }).click()
+  await expect(page.getByText('Page 2 of 2')).toBeVisible()
+  await expect(page.getByTestId('highlight')).toBeVisible()
+  expect(await page.evaluate(() => document.body.scrollWidth)).toBeLessThanOrEqual(390)
+  await page.keyboard.press('Escape')
+  await page.getByLabel('Previous page').click()
+  await expect(page.getByText('Page 1 of 2')).toBeVisible()
+})
+
+test('image preview URLs are revoked on clear', async ({ page, request }) => {
+  test.skip(!(await (await request.get('/health/ready')).json()).rapidocr, 'OCR extra absent')
+  await page.locator('input[type=file]').setInputFiles(fixture('rotated.png'))
+  const image = page.getByRole('img', { name: 'Original invoice' })
+  await expect(image).toBeVisible({ timeout: 55000 })
+  const url = await image.getAttribute('src')
+  await page.getByRole('button', { name: 'Clear session' }).click()
+  await expect
+    .poll(() =>
+      page.evaluate(
+        async (src) =>
+          fetch(src!).then(
+            () => false,
+            () => true,
+          ),
+        url,
+      ),
+    )
+    .toBe(true)
+})

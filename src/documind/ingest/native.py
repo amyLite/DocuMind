@@ -13,6 +13,7 @@ from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
 
 from ..errors import DocumentLimitError, InvalidDocumentError
 from ..schemas import Coordinates, Span
+from .geometry import Token
 
 
 def read_document(source: str | PathLike[str] | bytes, max_bytes: int) -> bytes:
@@ -56,6 +57,21 @@ class NativePage:
             y1 = min(1.0, (max(img["bottom"] for img in images) - top) / page.height)
             if x0 < x1 and y0 < y1:
                 self.body_region = (x0, y0, x1, y1)
+
+    def table_words(self) -> Iterator[Token]:
+        page = self._page
+        left, top, _, _ = page.bbox
+        for word in page.extract_words():
+            box = (
+                max(0.0, (word["x0"] - left) / page.width),
+                max(0.0, (word["top"] - top) / page.height),
+                min(1.0, (word["x1"] - left) / page.width),
+                min(1.0, (word["bottom"] - top) / page.height),
+            )
+            if box[0] < box[2] and box[1] < box[3] and word["text"].strip():
+                yield Token(
+                    Span(raw=word["text"], page=self.number, bbox=box, source="native"), box
+                )
 
     def find(self, pattern: str, group: int = 1) -> Iterator[Span]:
         page = self._page

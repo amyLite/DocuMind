@@ -23,3 +23,19 @@ def load_engine(name: str, directory: Path | None = None) -> OcrEngine:
             f"Install the {name} runtime with pip install '.[{extra}]' and verify model assets"
         ) from None
     raise ValueError(f"Unknown OCR engine: {name}")
+
+
+def rapidocr_ready() -> bool:
+    """Check the optional local engine and assets without loading a model."""
+    from importlib.util import find_spec
+
+    from .models import verify
+
+    spec = find_spec("rapidocr")
+    if not spec or not spec.origin or not find_spec("onnxruntime"):
+        return False
+    try:
+        verify("rapidocr", Path(spec.origin).parent / "models")
+    except (EngineUnavailableError, OSError):
+        return False
+    return True

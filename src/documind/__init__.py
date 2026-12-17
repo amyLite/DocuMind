@@ -6,6 +6,8 @@ from .errors import (
     EngineUnavailableError,
     InvalidDocumentError,
 )
+from .ocr import rapidocr_ready
+from .review import Edit, Review, review_invoice
 from .scanner import DocumentScanner
 from .schemas import SCHEMA_VERSION, BoundingBox, Check, Field, Page, ScanResult, Span
 
@@ -16,7 +18,11 @@ __all__ = [
     "DocuMindError",
     "DocumentLimitError",
     "DocumentScanner",
+    "Edit",
     "EngineUnavailableError",
+    "Review",
+    "rapidocr_ready",
+    "review_invoice",
     "Field",
     "InvalidDocumentError",
     "Page",

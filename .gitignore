@@ -42,3 +42,10 @@ benchmarks/local/
 
 # Generated benchmark runs
 /benchmarks/reports/*.json
+
+# Local app
+node_modules/
+playwright-report/
+test-results/
+apps/web/openapi.json
+apps/web/src/schema.d.ts

@@ -1,0 +1,25 @@
+{
+  "name": "documind-review",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "schema": "openapi-typescript openapi.json -o src/schema.d.ts",
+    "build": "npm run schema && tsc --noEmit && vite build",
+    "test": "playwright test"
+  },
+  "dependencies": {
+    "@fontsource-variable/inter": "^5.2.5",
+    "lucide-react": "^0.545.0",
+    "pdfjs-dist": "^6.5.438",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.0",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "openapi-typescript": "^7.10.1",
+    "typescript": "^5.9.3",
+    "vite": "^7.2.0"
+  }
+}
