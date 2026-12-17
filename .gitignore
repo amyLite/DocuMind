@@ -1,0 +1,41 @@
+# Python environments and build outputs
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+.DS_Store
+
+# Credentials and local financial data
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+credentials*.json
+scans/
+outputs/
+private/
+benchmarks/local/
+*.pdf
+*.png
+*.jpg
+*.jpeg
+!tests/fixtures/synthetic/**/*.pdf
+!tests/fixtures/synthetic/**/*.png
+!tests/fixtures/synthetic/**/*.jpg
+!tests/fixtures/synthetic/**/*.jpeg
+
+# Only model metadata belongs in source control
+/models/*
+!/models/manifest.json
+*.onnx
+*.safetensors
+*.pt

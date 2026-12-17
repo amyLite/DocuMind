@@ -1,0 +1,28 @@
+# DocuMind development
+
+Use [the development plan](docs/plan.md) as a roadmap. Work on the requested
+milestone only. Create directories as their features begin.
+
+- Keep the installable SDK in `src/documind/` and contract tests in `tests/unit/`.
+  Keep web frameworks, databases and OCR runtimes out of the core dependencies.
+- Preserve original observations, one-based page numbers and normalized source boxes.
+  Use Decimal for money and default to review until calibration is tested.
+- Use synthetic or explicitly licensed fixtures. Keep private documents, credentials,
+  model binaries and local outputs out of Git and distribution archives.
+
+## Verification
+
+Use Python 3.11+ and install with `python -m pip install -e '.[dev]'` in a virtual
+environment. Run from the checkout root.
+
+```sh
+python -m pytest -q
+python -m ruff check .
+python -m ruff format --check .
+python -m mypy src/documind
+python -m build
+```
+
+For packaging changes, install the wheel without extras in a fresh environment
+outside the checkout. Check dependencies and import the public SDK as in
+`.github/workflows/ci.yml`.

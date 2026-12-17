@@ -1,0 +1,144 @@
+"""Versioned, evidence-backed results shared by all DocuMind clients."""
+
+from datetime import date
+from decimal import Decimal, InvalidOperation
+from typing import Annotated, Literal, Self
+
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    PositiveInt,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+from pydantic import Field as SchemaField
+
+SCHEMA_VERSION: Literal["1.0"] = "1.0"
+DocumentType = Literal["invoice", "bank_statement", "unknown"]
+UnitInterval = Annotated[float, SchemaField(ge=0, le=1)]
+Coordinates = tuple[UnitInterval, UnitInterval, UnitInterval, UnitInterval]
+NonEmpty = Annotated[str, SchemaField(min_length=1, pattern=r"\S")]
+
+
+def _ordered_box(box: Coordinates) -> Coordinates:
+    left, top, right, bottom = box
+    if left >= right or top >= bottom:
+        raise ValueError("Evidence boxes must have positive width and height")
+    return box
+
+
+BoundingBox = Annotated[Coordinates, AfterValidator(_ordered_box)]
+
+
+class _Contract(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False, strict=True, frozen=True)
+
+
+class Page(_Contract):
+    """One-based page number and processing method for the displayed upright page."""
+
+    number: PositiveInt
+    method: Literal["native", "ocr", "mixed"]
+
+
+class Span(_Contract):
+    """An original observation, with coordinates normalized to the upright page."""
+
+    raw: NonEmpty
+    page: PositiveInt
+    bbox: BoundingBox
+    source: Literal["native", "ocr"]
+
+
+class Field(Span):
+    """A primary observation and its normalization. Null means unresolved."""
+
+    kind: Literal["text", "money", "date"] = "text"
+    value: str | Decimal | date | None
+    currency: Annotated[str, SchemaField(pattern="^[A-Z]{3}$")] | None = None
+    confidence: UnitInterval | None = None
+    additional_spans: tuple[Span, ...] = ()
+    candidates: tuple[Span, ...] = ()
+
+    @field_validator("value", mode="before")
+    @classmethod
+    def normalize_value(cls, value: object, info: ValidationInfo) -> object:
+        # JSON encodes text, decimals and dates as strings. Restore the declared type.
+        if value is None:
+            return None
+        kind = info.data.get("kind")
+        if kind == "money":
+            if isinstance(value, str):
+                try:
+                    value = Decimal(value)
+                except InvalidOperation as exc:
+                    raise ValueError("Invalid monetary amount") from exc
+            if not isinstance(value, Decimal) or not value.is_finite():
+                raise ValueError("Money requires a finite Decimal or decimal string")
+        elif kind == "date":
+            if isinstance(value, str):
+                parsed = date.fromisoformat(value)
+                if parsed.isoformat() != value:
+                    raise ValueError("Expected YYYY-MM-DD")
+                return parsed
+            if type(value) is not date:
+                raise ValueError("Expected a date")
+        elif not isinstance(value, str) or not value.strip():
+            raise ValueError("Expected nonempty text")
+        return value
+
+
+class Check(_Contract):
+    """A reconciliation or validation outcome. Missing evidence yields unknown."""
+
+    id: NonEmpty
+    outcome: Literal["pass", "fail", "unknown"]
+
+
+class ScanResult(_Contract):
+    """Completed extraction. Missing fields use null instead of fabricated evidence."""
+
+    schema_version: Literal["1.0"] = SCHEMA_VERSION
+    document_type: DocumentType
+    status: Literal["review", "accepted"] = "review"
+    review_reasons: tuple[NonEmpty, ...] = ("uncalibrated_policy",)
+    pages: tuple[Page, ...] = SchemaField(min_length=1)
+    fields: dict[NonEmpty, Field | None]
+    line_items: tuple[dict[NonEmpty, Field | None], ...] = ()
+    transactions: tuple[dict[NonEmpty, Field | None], ...] = ()
+    checks: tuple[Check, ...] = ()
+    warnings: tuple[NonEmpty, ...] = ()
+    engine_versions: dict[NonEmpty, NonEmpty] = SchemaField(default_factory=dict)
+    timings_ms: dict[NonEmpty, Annotated[float, SchemaField(ge=0)]] = SchemaField(
+        default_factory=dict
+    )
+
+    @model_validator(mode="after")
+    def validate_result(self) -> Self:
+        if self.status == "review" and not self.review_reasons:
+            raise ValueError("Review requires a reason")
+        if self.status == "accepted" and (
+            self.review_reasons
+            or not self.fields
+            or self.document_type == "unknown"
+            or any(check.outcome != "pass" for check in self.checks)
+        ):
+            raise ValueError("Cannot accept unresolved results")
+
+        methods = {page.number: page.method for page in self.pages}
+        if len(methods) != len(self.pages):
+            raise ValueError("Page numbers must be unique")
+        for row in (self.fields, *self.line_items, *self.transactions):
+            for field in row.values():
+                if self.status == "accepted" and (
+                    field is None or field.value is None or field.confidence is None
+                ):
+                    raise ValueError("Partial or uncalibrated results require review")
+                if field is None:
+                    continue
+                for span in (field, *field.additional_spans, *field.candidates):
+                    if methods.get(span.page) not in ("mixed", span.source):
+                        raise ValueError("Evidence must match a recorded page and method")
+        return self

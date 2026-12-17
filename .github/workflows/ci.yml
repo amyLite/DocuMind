@@ -1,0 +1,38 @@
+name: Python SDK
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  contracts:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -e '.[dev]'
+      - run: python -m pytest -q
+      - run: python -m ruff check .
+      - run: python -m ruff format --check .
+      - run: python -m mypy src/documind
+      - run: python -m build
+      - name: Verify wheel without extras
+        run: |
+          python -m venv "$RUNNER_TEMP/core"
+          source "$RUNNER_TEMP/core/bin/activate"
+          python -m pip install dist/*.whl
+          cd "$RUNNER_TEMP"
+          python -m pip check
+          python -I - <<'PY'
+          from importlib.util import find_spec
+          from documind import DocumentScanner, ScanResult
+          assert ScanResult.model_json_schema(mode="serialization")
+          for name in ("fastapi", "uvicorn", "paddleocr", "rapidocr", "pytesseract", "pytest"):
+              assert find_spec(name) is None, name
+          PY
