@@ -1,94 +1,62 @@
-# DocuMind
+# DocuMind · Invoice and bank statement extraction for Python
 
-DocuMind extracts data from English invoices and bank statements in PDFs,
-PNGs and JPEGs. It runs locally and returns JSON with the source text, page
-number and bounding box for each observed value.
+Parse English invoices and bank statements from **PDF, PNG and JPEG** files.
+DocuMind extracts line items and transactions, checks totals and balances,
+and highlights the original text behind each value. It runs locally with
+optional offline OCR. No API key is required.
 
-**[M7 developer preview · 0.1.0a1 on PyPI](https://pypi.org/project/documind-extract/0.1.0a1/)** · [Benchmark results, limitations and installation checks](docs/release.md)
+[**PyPI · documind-extract**](https://pypi.org/project/documind-extract/) · [Python SDK and CLI](#sdk-and-cli) · [Local review app](#local-review-app) · [HTTP API](#local-http-api) · [Benchmarks and release notes](docs/release.md)
 
-The Python distribution is **`documind-extract`**, the import is
-**`documind_extract`** and the terminal command is **`documind`**.
-The [distribution named `documind`](https://pypi.org/project/documind/) belongs to a different project.
-Use the [SDK and CLI instructions](#sdk-and-cli) or [run the review app](#local-review-app).
+## Quick start
 
-**Try the local review app** with a synthetic sample or your own file.
-Select a field to highlight its source, inspect a mismatch, and export your
-review as JSON or CSV. Every completed scan stays in review mode.
+Use Python 3.11+ in a virtual environment. Install the developer preview and
+download a [synthetic invoice](tests/fixtures/synthetic/binding.pdf) with two charges.
 
-| Try this sample | What to look for |
-|---|---|
-| **Total mismatch** | Compare the printed invoice total with the calculated amount and try a correction. |
-| **Line items** | Inspect individual charges and their source locations. |
-| **Multiple pages** | Trace the gross total, payment and remaining balance across pages. |
-| **Bank statement** | Review signed transactions and running balances in the two-page M6 sample. |
-
-[Local review app](#local-review-app) · [Review a mismatch](#review-a-mismatch) · [SDK setup](#run-locally) · [Scan a file](#scan-your-own-file) ·
-[Bank statements](#bank-statements) · [Line items](#inspect-line-items) · [Check OCR usage](#check-which-pages-used-ocr) ·
-[OCR benchmark](#compare-ocr-engines) · [Digital benchmark](#digital-pdf-benchmark) · [Development plan](docs/plan.md)
-
-## Application workflow
-
-This diagram shows the **planned end-to-end application**. The preview returns JSON
-with `status: review` for both document types. Automatic acceptance is planned
-for a later release.
-
-```mermaid
-flowchart TD
-    Web["Upload a PDF or image<br/>in the local web app"] --> Input
-    SDK["Pass a file or bytes<br/>to the Python SDK"] --> Input
-    Input["Check file type, size<br/>and page count"] --> Page{"Inspect each page"}
-
-    Page -->|Selectable text| Native["Extract native text<br/>and coordinates"]
-    Page -->|Mixed content| Mixed["Keep native text and<br/>locate image regions"]
-    Page -->|Image only| Image["Prepare the full page"]
-    Mixed --> OCR["Rotate and deskew as needed<br/>then run local OCR"]
-    Image --> OCR
-    Native --> Merge["Merge page text<br/>and source locations"]
-    Mixed --> Merge
-    OCR --> Merge
-
-    Merge --> Layout["Identify document type<br/>and layout"]
-    Layout -->|Invoice| Invoice["Extract invoice fields,<br/>line items, tax and totals"]
-    Layout -->|Bank statement| Bank["Extract transactions<br/>and balances"]
-    Invoice --> Validate["Reconcile amounts and flag<br/>missing or conflicting values"]
-    Bank --> Validate
-    Validate -->|Uncertain reading| Retry["Retry the affected region<br/>with OCR once"]
-    Retry --> Recheck["Compare evidence and<br/>rerun financial checks"]
-    Retry -.->|If still unclear| Vision["Optional future step<br/>Local vision model"]
-    Vision -.-> Recheck
-    Validate -->|No retry needed| Decide
-    Recheck --> Decide{"Meets automatic<br/>acceptance criteria?"}
-
-    Decide -->|Yes| Accepted["Structured JSON<br/>status: accepted"]
-    Decide -->|No| Review["Structured JSON<br/>status: review"]
-    Review --> Human["Inspect highlighted sources<br/>and correct fields"]
-    Human --> Revalidate["Recalculate checks and<br/>record the edits"]
-    Revalidate --> Reviewed["Reviewed JSON<br/>with original values and edits"]
-    Accepted --> Export["Export JSON with evidence<br/>or CSV rows"]
-    Reviewed --> Export
-
-    classDef accepted fill:#dcfce7,stroke:#15803d,color:#14532d
-    classDef review fill:#fff4d6,stroke:#b7791f,color:#713f12
-    classDef optional fill:#f1f5f9,stroke:#64748b,color:#334155,stroke-dasharray:5 4
-    class Accepted accepted
-    class Review,Human,Revalidate,Reviewed review
-    class Vision optional
+```sh
+python -m pip install documind-extract==0.1.0a2
+curl -fL https://raw.githubusercontent.com/amyLite/DocuMind/main/tests/fixtures/synthetic/binding.pdf -o binding.pdf
+documind scan binding.pdf --type invoice
 ```
 
-[Open the full-size workflow diagram](docs/workflow.svg)
+Use the same file in Python to see the extracted amounts and their source page.
 
-Automatic acceptance requires a supported layout, unambiguous required fields,
-passing financial checks and confidence calibrated for that document type.
-Both outcomes return JSON with source evidence. The review screen preserves
-the original values alongside edits and marks exports as drafts by default.
-The optional local vision step depends on benchmark results.
+```python
+from documind_extract import DocumentScanner
 
-<details>
-<summary>View the architecture diagram</summary>
+invoice = DocumentScanner().scan("binding.pdf")
+for row in invoice.line_items:
+    print(row["description"].value, row["amount"].value)
 
-<img width="842" alt="DocuMind architecture" src="https://github.com/user-attachments/assets/71d4bf5d-0215-47b0-b545-75ec0264324d" />
+total = invoice.fields["total"]
+print(total.currency, total.value, "on page", total.page)
+```
 
-</details>
+```text
+Hard cover 25.00
+Spine 5.00
+GBP 36.00 on page 1
+```
+
+The two charges add up to GBP 30.00 before tax. For your own documents,
+[check for missing or ambiguous fields](#reading-a-result) before using the
+values. Every completed scan in this preview requires human review.
+
+| Task | Example |
+|---|---|
+| [Extract invoice line items](#inspect-line-items) | Read descriptions, quantities, unit prices, discounts and tax. |
+| [Scan an image or mixed PDF](#check-which-pages-used-ocr) | Enable RapidOCR and inspect how each page was processed. |
+| [Reconcile a bank statement](#bank-statements) | Trace signed transactions and running balances across pages. |
+| [Review a mismatch](#review-a-mismatch) | Compare a printed total with the calculation and export reviewed JSON or CSV. |
+| [Run a benchmark](#release-benchmark) | Reproduce synthetic accuracy and latency measurements. |
+
+## See a mismatch in the review app
+
+The sample below prints AED 1,850.00. The subtotal plus tax is AED 1,050.00.
+Select the flagged total to inspect the AED 800.00 difference before deciding
+whether to correct it. [Run the app locally](#local-review-app) and open
+**Total mismatch** to try it yourself.
+
+[![DocuMind highlights the invoice total and shows the expected amount beside the PDF](docs/review-example.png)](#review-a-mismatch)
 
 ## Local review app
 
@@ -278,14 +246,18 @@ Use `docker-compose` on systems with the standalone Compose binary.
 
 ## SDK and CLI
 
+Install **`documind-extract`**, import **`documind_extract`** in Python and run
+**`documind`** in the terminal. The [package named `documind`](https://pypi.org/project/documind/)
+is a different project.
+
 Use Python 3.11+ in a virtual environment. Install the developer preview
 from [PyPI](https://pypi.org/project/documind-extract/) with the core SDK or
 the optional OCR runtime.
 
 ```sh
-python -m pip install documind-extract==0.1.0a1
+python -m pip install documind-extract==0.1.0a2
 # Optional local OCR
-python -m pip install 'documind-extract[ocr]==0.1.0a1'
+python -m pip install 'documind-extract[ocr]==0.1.0a2'
 ```
 
 For development from a checkout, use `python -m pip install -e .` or
@@ -853,7 +825,74 @@ The [M7 report](docs/release.md) explains the counts, timing protocol, known
 misses and offline wheel checks. The manual GitHub Actions benchmark saves both
 `latest.json` and `release.json`. Compare speed only on consistent hardware.
 
+## Application workflow
+
+This diagram shows the **planned end-to-end application**. The preview returns JSON
+with `status: review` for both document types. Automatic acceptance is planned
+for a later release.
+
+```mermaid
+flowchart TD
+    Web["Upload a PDF or image<br/>in the local web app"] --> Input
+    SDK["Pass a file or bytes<br/>to the Python SDK"] --> Input
+    Input["Check file type, size<br/>and page count"] --> Page{"Inspect each page"}
+
+    Page -->|Selectable text| Native["Extract native text<br/>and coordinates"]
+    Page -->|Mixed content| Mixed["Keep native text and<br/>locate image regions"]
+    Page -->|Image only| Image["Prepare the full page"]
+    Mixed --> OCR["Rotate and deskew as needed<br/>then run local OCR"]
+    Image --> OCR
+    Native --> Merge["Merge page text<br/>and source locations"]
+    Mixed --> Merge
+    OCR --> Merge
+
+    Merge --> Layout["Identify document type<br/>and layout"]
+    Layout -->|Invoice| Invoice["Extract invoice fields,<br/>line items, tax and totals"]
+    Layout -->|Bank statement| Bank["Extract transactions<br/>and balances"]
+    Invoice --> Validate["Reconcile amounts and flag<br/>missing or conflicting values"]
+    Bank --> Validate
+    Validate -->|Uncertain reading| Retry["Retry the affected region<br/>with OCR once"]
+    Retry --> Recheck["Compare evidence and<br/>rerun financial checks"]
+    Retry -.->|If still unclear| Vision["Optional future step<br/>Local vision model"]
+    Vision -.-> Recheck
+    Validate -->|No retry needed| Decide
+    Recheck --> Decide{"Meets automatic<br/>acceptance criteria?"}
+
+    Decide -->|Yes| Accepted["Structured JSON<br/>status: accepted"]
+    Decide -->|No| Review["Structured JSON<br/>status: review"]
+    Review --> Human["Inspect highlighted sources<br/>and correct fields"]
+    Human --> Revalidate["Recalculate checks and<br/>record the edits"]
+    Revalidate --> Reviewed["Reviewed JSON<br/>with original values and edits"]
+    Accepted --> Export["Export JSON with evidence<br/>or CSV rows"]
+    Reviewed --> Export
+
+    classDef accepted fill:#dcfce7,stroke:#15803d,color:#14532d
+    classDef review fill:#fff4d6,stroke:#b7791f,color:#713f12
+    classDef optional fill:#f1f5f9,stroke:#64748b,color:#334155,stroke-dasharray:5 4
+    class Accepted accepted
+    class Review,Human,Revalidate,Reviewed review
+    class Vision optional
+```
+
+[Open the full-size workflow diagram](docs/workflow.svg)
+
+Automatic acceptance requires a supported layout, unambiguous required fields,
+passing financial checks and confidence calibrated for that document type.
+Both outcomes return JSON with source evidence. The review screen preserves
+the original values alongside edits and marks exports as drafts by default.
+The optional local vision step depends on benchmark results.
+
+<details>
+<summary>View the architecture diagram</summary>
+
+<img width="842" alt="DocuMind architecture" src="https://github.com/user-attachments/assets/71d4bf5d-0215-47b0-b545-75ec0264324d" />
+
+</details>
+
 ## Development
+
+See the [development plan](docs/plan.md), [application workflow](#application-workflow)
+and [OCR engine comparison](#compare-ocr-engines).
 
 With the virtual environment active, run these commands from the repository root.
 

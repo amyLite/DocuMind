@@ -1,4 +1,14 @@
-# M7 developer preview · 0.1.0a1
+# DocuMind Extract release notes
+
+## 0.1.0a2 · Documentation update
+
+The [PyPI guide](https://pypi.org/project/documind-extract/0.1.0a2/) now
+includes downloadable samples, Python and CLI examples, expected results,
+a review screenshot and links to the GitHub repository. This release updates
+documentation and package metadata. The SDK, CLI behavior, dependencies and
+JSON schema are unchanged from 0.1.0a1.
+
+## 0.1.0a1 · M7 developer preview
 
 17 December 2026 · [Setup](../README.md#run-locally) · [Review app](../README.md#local-review-app) · [Limits](../README.md#extraction-limits)
 

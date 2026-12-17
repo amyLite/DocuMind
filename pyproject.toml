@@ -4,10 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "documind-extract"
-version = "0.1.0a1"
-description = "Local financial document extraction with verifiable source evidence"
+version = "0.1.0a2"
+description = "Extract invoice line items and bank statement transactions from PDFs and images with offline OCR and financial checks."
 readme = "PYPI.md"
-keywords = ["invoice", "bank-statement", "pdf", "ocr", "document-extraction"]
+keywords = [
+    "invoice-extraction", "invoice-parser", "bank-statement-parser",
+    "pdf-extraction", "ocr", "rapidocr", "financial-data", "document-processing",
+]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Environment :: Console",
@@ -34,7 +37,9 @@ Homepage = "https://github.com/amyLite/DocuMind"
 Documentation = "https://github.com/amyLite/DocuMind#readme"
 Repository = "https://github.com/amyLite/DocuMind"
 Issues = "https://github.com/amyLite/DocuMind/issues"
-Changelog = "https://github.com/amyLite/DocuMind/releases"
+Changelog = "https://github.com/amyLite/DocuMind/blob/main/docs/release.md"
+Examples = "https://github.com/amyLite/DocuMind/tree/main/examples"
+"Review app" = "https://github.com/amyLite/DocuMind#local-review-app"
 
 [project.scripts]
 documind = "documind_extract.cli:main"
