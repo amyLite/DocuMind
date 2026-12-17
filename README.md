@@ -12,6 +12,11 @@ even when OCR can read the words in the table.
 [Check OCR usage](#check-which-pages-used-ocr) · [OCR benchmark](#compare-ocr-engines) ·
 [Digital benchmark](#digital-pdf-benchmark) · [Development plan](docs/plan.md)
 
+##Architecture
+
+<img width="842" height="1152" alt="image" src="https://github.com/user-attachments/assets/71d4bf5d-0215-47b0-b545-75ec0264324d" />
+
+
 ## Run locally
 
 Use Python 3.11 or later. These commands use a macOS or Linux terminal.
