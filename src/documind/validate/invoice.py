@@ -50,7 +50,7 @@ def _adjustments(
     return base
 
 
-def _invoice_checks(fields: Item, currency: str | None) -> list[Check]:
+def _invoice_checks(fields: Item, currency: str | None, reasons: list[str]) -> list[Check]:
     subtotal = _money(fields.get("subtotal"), currency)
     total = _money(fields.get("total"), currency)
     adjusted = _adjustments(fields, subtotal, currency) if subtotal is not None else None
@@ -70,6 +70,13 @@ def _invoice_checks(fields: Item, currency: str | None) -> list[Check]:
         balance = _money(fields.get("balance_due"), currency)
         expected = paid + balance if paid is not None and balance is not None else None
         checks.append(_compare("payment_balance", total, expected))
+        # A balance alone cannot establish a gross total or a payment. Surface
+        # an unexplained difference without treating an omitted payment as zero.
+        if fields.get("total") is None and gross is not None and balance is not None:
+            if paid is not None:
+                checks.append(_compare("calculated_balance", balance, gross - paid))
+            elif fields.get("amount_paid") is None and balance != gross:
+                reasons.append("unexplained_balance_difference")
     return checks
 
 
@@ -133,7 +140,7 @@ def validate_invoice(
     currency = code.value if code and isinstance(code.value, str) else None
     with localcontext() as context:
         context.prec = 50
-        checks = _invoice_checks(fields, currency)
+        checks = _invoice_checks(fields, currency, reasons)
         if items:
             checks.extend(_item_checks(items, fields, currency, reasons))
     reasons.extend(f"{check.id}_mismatch" for check in checks if check.outcome == "fail")

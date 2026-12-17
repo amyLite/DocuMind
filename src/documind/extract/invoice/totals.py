@@ -20,13 +20,21 @@ LABELS = {
         rf"(?: +\(?(?:{_RATE}|{_INCLUDED})\)?)?"
     ),
     "discount": rf"(?:invoice +)?discount(?: +\(?(?:{_RATE}|{_INCLUDED})\)?)?",
-    "fees": r"fees?|service +fees?|shipping(?: +fee)?|delivery +fee|handling(?: +fee)?",
-    "total": (
-        r"grand +total|gross(?: +total)?|invoice +total|"
-        r"total(?! +(?:due|paid|tax|vat|amount +due)\b)(?: +amount| +incl\.? +(?:VAT|tax))?"
+    "fees": (
+        r"fees?(?! +(?:due|paid)\b)|service +fees?|shipping(?: +fee)?|"
+        r"delivery +fee|handling(?: +fee)?"
     ),
-    "amount_paid": r"(?:(?:amount|total) +)?paid|payments?",
-    "balance_due": r"(?:balance|amount|total|total +amount) +due|due|remaining +balance",
+    "total": (
+        r"(?:grand +)?total +fees?(?: +amount)?(?! +(?:due|paid)\b)|"
+        r"grand +total(?! +fees?\b)|gross(?: +total)?|invoice +total|"
+        r"total(?! +(?:due|paid|tax|vat|fees?|amount +due)\b)"
+        r"(?: +amount| +incl\.? +(?:VAT|tax))?"
+    ),
+    "amount_paid": r"(?:(?:amount|total|(?:total +)?fees?) +)?paid|payments?",
+    "balance_due": (
+        r"(?:balance|amount|total|total +amount|(?:total +)?fees?(?: +amount)?) +due|"
+        r"due|remaining +balance"
+    ),
 }
 TREATMENT = {
     "tax_included": rf"{_BASE} +\(?(?:{_TAX})\)?|(?:tax|vat) +\(?{_INCLUDED}\)?",

@@ -358,6 +358,11 @@ The same review rule applies to conflicting observations of a custom field.
 
 ### Inspect line items
 
+In the review app, **Fields → Charges and totals** shows the first four
+charges alongside the invoice amounts. Select an amount to highlight its
+source or edit it. The **Line items** tab shows every row and its other cells.
+Both views share the same edits.
+
 Run this example from the project root. Replace the sample path with
 `examples/invoice.pdf` to check a local invoice.
 
@@ -438,7 +443,11 @@ arithmetic checks require review. Accuracy and confidence have yet to be calibra
   printed, `net_sum` checks the adjusted subtotal against net. A single net
   figure is reported as `subtotal`.
 - `payment_balance` compares the payment plus balance with the gross total.
-  “Total due” is a balance. A missing gross total stays null.
+  “Total Fee” and “Total Fees” are gross totals. “Total Due” and “Fees Due”
+  describe the outstanding balance. When only the balance is printed, the app
+  displays it as **Total due** and the SDK leaves `total` null. If calculated
+  charges differ from the balance with no printed payment or gross total,
+  `unexplained_balance_difference` prompts review. No payment is inferred.
 - Calculations use Decimal. Computed line amounts round once at currency
   precision, with halfway cases rounded away from zero (`ROUND_HALF_UP`).
   Other checks compare exact amounts in one currency. Missing or ambiguous

@@ -630,6 +630,42 @@ form {
   margin: 16px 10px 8px;
   font-size: 13px;
 }
+.charges {
+  margin: 10px 0 18px;
+  padding: 0 5px 5px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fbfdfd;
+}
+.charges h3 {
+  color: var(--accent);
+  margin: 12px 10px 5px;
+}
+.charges .cellbutton {
+  min-height: 42px;
+  padding: 9px 10px;
+  font-variant-numeric: tabular-nums;
+}
+.charges .cellbutton > span {
+  max-width: none;
+  flex: 1;
+}
+.charges .cellbutton strong {
+  max-width: 48%;
+}
+.charges .cell:last-child {
+  border-bottom: none;
+}
+.charges [data-field='balance_due'] .cellbutton,
+.charges [data-field='total']:last-child .cellbutton {
+  background: var(--mint);
+  font-weight: 620;
+  color: #075951;
+}
+.charges .more-items {
+  font-size: 12px;
+  color: var(--accent);
+}
 @media (max-width: 850px) {
   .samples {
     gap: 9px;

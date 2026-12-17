@@ -328,3 +328,62 @@ def test_mixed_page_disagreement_keeps_both_amounts():
     assert row["amount"].candidates[0].raw == "4.00"
     assert "item_1_ambiguous_amount" in result.review_reasons
     assert checks(result)["items_sum"] == "unknown"
+
+
+@pytest.mark.parametrize(
+    "label", ["Total Fee", "Total Fees", "Total Fee Amount", "Grand Total Fees"]
+)
+def test_fee_total_is_separate_from_payments_and_balance(label):
+    data = invoice(
+        [
+            (700, {40: "Fee Description", 450: "Amount (AED)"}),
+            (670, {40: "Tuition Fee", 450: "900.00"}),
+            (640, {40: "Book Fee", 450: "75.00"}),
+            (610, {300: label, 450: "975.00"}),
+            (580, {300: "Total Fees Paid:", 450: "100.00"}),
+            (550, {300: "Total Fees Due:", 450: "875.00"}),
+        ]
+    )
+    result = DocumentScanner().scan(data)
+    assert len(result.line_items) == 2
+    assert result.fields["total"].value == Decimal("975")
+    assert result.fields["total"].currency == "AED"
+    assert result.fields["amount_paid"].value == Decimal("100")
+    assert result.fields["balance_due"].value == Decimal("875")
+    assert checks(result)["payment_balance"] == "pass"
+    assert "missing_total" not in result.review_reasons
+
+
+@pytest.mark.parametrize("label", ["Total Due", "Total Fee Due", "Fees Due", "Amount Due"])
+def test_due_only_difference_is_flagged_without_guessing_payment(label):
+    from documind import Edit, review_invoice
+
+    data = invoice(
+        [
+            (700, {40: "Fee Description", 450: "Amount (AED)"}),
+            (670, {40: "Tuition Fee", 450: "1,500.00"}),
+            (640, {40: "Books", 450: "50.00"}),
+            *summary("Subtotal: AED 1,550.00", "VAT (0%): AED 0.00", f"{label} 1,450.00"),
+        ]
+    )
+    result = DocumentScanner().scan(data)
+    assert [row["amount"].value for row in result.line_items] == [Decimal("1500"), Decimal("50")]
+    assert result.fields["total"] is None and result.fields["amount_paid"] is None
+    assert result.fields["balance_due"].value == Decimal("1450")
+    assert checks(result)["items_sum"] == "pass"
+    assert checks(result)["payment_balance"] == "unknown"
+    assert "unexplained_balance_difference" in result.review_reasons
+    fixed = review_invoice(result, [Edit(field="balance_due", value="1550.00")])
+    assert "unexplained_balance_difference" not in fixed.review_reasons
+    assert "unexplained_balance_difference" in review_invoice(result, []).review_reasons
+
+
+@pytest.mark.parametrize("adjustment", ["Discount 10", "Paid 10"])
+def test_discount_or_payment_can_explain_lower_due(adjustment):
+    result = DocumentScanner().scan(
+        invoice(summary("Subtotal AED 100", adjustment, "Tax 5", "Total Due AED 95"))
+    )
+    assert result.fields["total"] is None
+    assert "unexplained_balance_difference" not in result.review_reasons
+    if adjustment.startswith("Paid"):
+        assert checks(result)["calculated_balance"] == "pass"

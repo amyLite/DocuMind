@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process'
 import { test, expect } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -63,7 +64,7 @@ test('safe filenames, safe CSV, signed line edits and keyboard navigation', asyn
     buffer: await readFile(fixture('binding.pdf')),
   })
   await expect(page.locator('.filebar img')).toHaveCount(0)
-  await page.getByRole('button', { name: /Line items/ }).click()
+  await page.locator('nav').getByRole('button', { name: /Line items/ }).click()
   await page.getByText('Hard cover', { exact: true }).click()
   await page.getByLabel('Edit Description').fill('=1+1')
   await page.keyboard.press('Enter')
@@ -117,4 +118,57 @@ test('image preview URLs are revoked on clear', async ({ page, request }) => {
       ),
     )
     .toBe(true)
+})
+
+test('Fields shows charges and the printed due even without a separate gross total', async ({
+  page,
+}) => {
+  const buffer = execFileSync('python', [
+    '-c',
+    `
+from io import BytesIO
+import sys
+from reportlab.pdfgen.canvas import Canvas
+stream = BytesIO()
+pdf = Canvas(stream, pagesize=(600,800))
+pdf.drawString(35,760,"Invoice ID: DEMO-42")
+for y, description, amount in [
+    (680,"Fee Description","Amount (AED)"),
+    (650,"Tuition Fee","1,500.00"),
+    (620,"Book Fee","50.00"),
+    (575,"Subtotal:","AED 1,550.00"),
+    (550,"VAT (0%):","AED 0.00"),
+    (525,"Total Due:","AED 1,450.00"),
+]:
+    pdf.drawString(35,y,description)
+    pdf.drawString(440,y,amount)
+pdf.save()
+sys.stdout.buffer.write(stream.getvalue())
+`,
+  ])
+  await page
+    .locator('input[type=file]')
+    .setInputFiles({ name: 'fees.pdf', mimeType: 'application/pdf', buffer })
+  const summary = page.getByRole('region', { name: 'Charges and totals' })
+  await expect(summary.getByRole('button', { name: /Tuition Fee/ })).toContainText('AED 1,500.00')
+  const book = summary.getByRole('button', { name: /Book Fee/ })
+  await expect(book).toContainText('AED 50.00')
+  await expect(summary.getByRole('button', { name: /Total due/ })).toContainText('AED 1,450.00')
+  await expect(page.getByText('Charges and total due differ')).toBeVisible()
+  await expect(page.getByRole('button', { name: /Total Missing/i })).toHaveCount(0)
+  await book.click()
+  await expect(page.getByTestId('highlight')).toBeVisible()
+  await page.getByLabel('Edit Book Fee').fill('55.00')
+  await page.getByText('Apply', { exact: true }).click()
+  await expect(book).toContainText('AED 55.00')
+  await page.locator('nav').getByRole('button', { name: /Line items/ }).click()
+  await expect(page.getByText('55.00', { exact: true })).toBeVisible()
+  await page.getByText('55.00', { exact: true }).click()
+  await page.getByText('Reset', { exact: true }).click()
+  await expect(page.getByText('Charges and total due differ')).toBeVisible()
+  await page.getByText('Charges and total due differ').click()
+  await page.getByLabel('Edit Total due').fill('1550.00')
+  await page.getByText('Apply', { exact: true }).click()
+  await expect(page.getByText('Charges and total due differ')).toHaveCount(0)
+  await expect(summary.getByRole('button', { name: /Total due/ })).toContainText('AED 1,550.00')
 })

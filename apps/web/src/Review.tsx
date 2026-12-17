@@ -27,10 +27,32 @@ import { Preview } from './Preview'
 
 type Cell = { key: string; row?: number; original: Field | null; value: string | null }
 const required = ['invoice_id', 'supplier', 'issue_date', 'currency', 'total']
+const summaryKeys = [
+  'subtotal',
+  'discount',
+  'fees',
+  'net_amount',
+  'tax',
+  'total',
+  'amount_paid',
+  'balance_due',
+]
+const summaryLabels: Record<string, string> = {
+  balance_due: 'Total due',
+  total: 'Gross total',
+  net_amount: 'Net amount',
+}
+// Group decimal strings without passing invoice amounts through a floating-point number.
+function displayAmount(value: string, currency?: string | null) {
+  const [whole, fraction] = value.split('.')
+  const grouped = whole.replace(/\B(?=(\d{3})+(?!\d))/g, ',')
+  return (currency ? currency + ' ' : '') + grouped + (fraction ? '.' + fraction : '')
+}
 const names: Record<string, string> = {
   invoice_sum: 'Invoice total',
   items_sum: 'Line items subtotal',
   payment_balance: 'Payment balance',
+  calculated_balance: 'Calculated balance',
   net_sum: 'Net amount',
 }
 const target = (check: string) => {
@@ -38,10 +60,12 @@ const target = (check: string) => {
   if (item) return id('amount', Number(item[1]) - 1)
   return id(
     (
-      { items_sum: 'subtotal', payment_balance: 'balance_due', net_sum: 'net_amount' } as Record<
-        string,
-        string
-      >
+      {
+        items_sum: 'subtotal',
+        payment_balance: 'balance_due',
+        calculated_balance: 'balance_due',
+        net_sum: 'net_amount',
+      } as Record<string, string>
     )[check] ?? 'total',
   )
 }
@@ -88,9 +112,22 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
   }
   add(scan.fields, review.fields)
   scan.line_items.forEach((row, i) => add(row, review.line_items[i], i))
+  const dueOnly =
+    !scan.fields.total && review.fields.total == null && review.fields.balance_due != null
+  const balanceGap = review.review_reasons.includes('unexplained_balance_difference')
+  const noGross = (c: Cell) => dueOnly && c.row == null && c.key === 'total'
+  const charges = cells.filter((c) => c.row != null && c.key === 'amount')
+  const showSummary = charges.length > 0 || dueOnly
+  const summary = showSummary
+    ? summaryKeys.flatMap((key) =>
+        cells.filter((c) => c.row == null && c.key === key && !noGross(c)),
+      )
+    : []
   const keyOf = (c: Cell) => id(c.key, c.row)
-  const problem = (c: Cell) =>
-    failures.some((f) => target(f.id) === keyOf(c))
+  const problem = (c: Cell) => {
+    if (noGross(c)) return ''
+    if (balanceGap && c.key === 'balance_due') return 'Check'
+    return failures.some((f) => target(f.id) === keyOf(c))
       ? 'Mismatch'
       : c.value != null
         ? ''
@@ -99,9 +136,10 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
           : c.original
             ? 'Unclear'
             : 'Missing'
+  }
   const flagged = cells.filter(problem)
   const fields = cells
-    .filter((c) => c.row == null)
+    .filter((c) => c.row == null && !summary.includes(c))
     .sort((a, b) => Number(!!problem(b)) - Number(!!problem(a)))
   const active = cells.find((c) => keyOf(c) === selected)
   const evidence = active?.original
@@ -114,9 +152,9 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
           : [evidence, ...evidence.additional_spans],
     [evidence, candidate, selected],
   )
-  const select = (cell: Cell) => {
+  const select = (cell: Cell, inSummary = false) => {
     if (saving) return
-    setTab(cell.row == null ? 'Fields' : 'Line items')
+    setTab(cell.row == null || inSummary ? 'Fields' : 'Line items')
     setSelected(keyOf(cell))
     setInput(cell.value ?? '')
     setCandidate(-1)
@@ -146,7 +184,7 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
       setSaving(false)
     }
   }
-  function renderCell(c: Cell) {
+  function renderCell(c: Cell, inSummary = false) {
     const key = keyOf(c)
     const open = selected === key
     const reason = problem(c)
@@ -154,13 +192,33 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
     const source = c.original
     const current = open ? spans[0] : undefined
     const protectedField = ['tax_included', 'discount_included'].includes(c.key)
+    const title =
+      inSummary && c.row != null
+        ? (review.line_items[c.row].description ?? 'Item ' + (c.row + 1))
+        : inSummary || noGross(c)
+          ? (summaryLabels[c.key] ?? label(c.key))
+          : label(c.key)
+    const currency =
+      source?.currency && source.currency !== scan.fields.currency?.value
+        ? source.currency
+        : review.fields.currency
+    const shown = noGross(c)
+      ? 'Not listed separately'
+      : inSummary && c.value != null
+        ? displayAmount(c.value, currency)
+        : (c.value ?? '—')
     return (
-      <div className={'cell' + (open ? ' open' : '')} key={key} id={'cell-' + key}>
+      <div
+        className={'cell' + (open ? ' open' : '')}
+        key={key}
+        id={'cell-' + key}
+        data-field={c.key}
+      >
         <button
           className="cellbutton"
           aria-expanded={open}
           disabled={saving}
-          onClick={() => (open ? setSelected('') : select(c))}
+          onClick={() => (open ? setSelected('') : select(c, inSummary))}
           onKeyDown={(e) => {
             if (!['ArrowUp', 'ArrowDown'].includes(e.key)) return
             e.preventDefault()
@@ -170,11 +228,11 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
           }}
         >
           <span>
-            {label(c.key)}
+            {title}
             {reason && <small className="issue">{reason}</small>}
             {changed && <small className="edited">Edited</small>}
           </span>
-          <strong>{c.value ?? '—'}</strong>
+          <strong>{shown}</strong>
           {!protectedField && <Pencil size={14} />}
         </button>
         {open && (
@@ -210,7 +268,7 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
             {!protectedField && (
               <>
                 <input
-                  aria-label={'Edit ' + label(c.key)}
+                  aria-label={'Edit ' + title}
                   value={input}
                   placeholder={c.key.endsWith('_date') ? 'YYYY-MM-DD' : 'Enter a value'}
                   maxLength={512}
@@ -244,7 +302,10 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
     )
   }
   const issue = failures[0]
-  const first = (issue && cells.find((c) => keyOf(c) === target(issue.id))) || flagged[0]
+  const first =
+    (issue && cells.find((c) => keyOf(c) === target(issue.id))) ||
+    (balanceGap && cells.find((c) => c.key === 'balance_due' && c.row == null)) ||
+    flagged[0]
   return (
     <main
       className="workspace"
@@ -320,11 +381,15 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
                 <strong>
                   {issue
                     ? (names[issue.id] ?? label(issue.id)) + ' mismatch'
-                    : problem(first) + ' ' + label(first.key).toLowerCase()}
+                    : balanceGap
+                      ? 'Charges and total due differ'
+                      : problem(first) + ' ' + label(first.key).toLowerCase()}
                 </strong>
                 {issue?.id === 'invoice_sum'
                   ? 'Check the gross total against the subtotal, adjustments and tax.'
-                  : 'Select to inspect the source and correct the value.'}
+                  : !issue && balanceGap
+                    ? 'Check for a payment, credit or adjustment.'
+                    : 'Select to inspect the source and correct the value.'}
               </span>
               <span className="count">{flagged.length}</span>
             </button>
@@ -354,7 +419,30 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
             ))}
           </nav>
           <div className="listing" key={tab}>
-            {tab === 'Fields' && fields.map(renderCell)}
+            {tab === 'Fields' && (
+              <>
+                {showSummary && (
+                  <section className="charges" aria-label="Charges and totals">
+                    <h3>Charges and totals</h3>
+                    {charges.slice(0, 4).map((c) => renderCell(c, true))}
+                    {charges.length > 4 && (
+                      <button
+                        className="more-items"
+                        onClick={() => {
+                          setSelected('')
+                          setTab('Line items')
+                        }}
+                      >
+                        View all {charges.length} line items
+                      </button>
+                    )}
+                    {summary.map((c) => renderCell(c, true))}
+                  </section>
+                )}
+                {showSummary && <h3>Invoice details</h3>}
+                {fields.map((c) => renderCell(c))}
+              </>
+            )}
             {tab === 'Line items' &&
               (!scan.line_items.length ? (
                 <p>No line items detected.</p>
@@ -362,7 +450,7 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
                 scan.line_items.map((_, i) => (
                   <section key={i}>
                     <h3>Item {i + 1}</h3>
-                    {cells.filter((c) => c.row === i).map(renderCell)}
+                    {cells.filter((c) => c.row === i).map((c) => renderCell(c))}
                   </section>
                 ))
               ))}
@@ -393,7 +481,13 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
                 <h3>Review reasons</h3>
                 {review.review_reasons.map((r) => (
                   <p key={r}>
-                    {r === 'uncalibrated_policy' ? 'Automatic acceptance is disabled.' : label(r)}
+                    {r === 'uncalibrated_policy'
+                      ? 'Automatic acceptance is disabled.'
+                      : r === 'missing_total' && dueOnly
+                        ? 'Total due is available. No separate gross total was found.'
+                        : r === 'unexplained_balance_difference'
+                          ? 'The calculated charges differ from the amount due. Verify any payments or credits.'
+                          : label(r)}
                   </p>
                 ))}
               </>
