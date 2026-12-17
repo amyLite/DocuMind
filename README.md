@@ -4,7 +4,7 @@ DocuMind extracts data from English invoices and bank statements in PDFs,
 PNGs and JPEGs. It runs locally and returns JSON with the source text, page
 number and bounding box for each observed value.
 
-**M7 developer preview · 0.1.0a1** · [Benchmark results, limitations and installation checks](docs/release.md)
+**[M7 developer preview · 0.1.0a1 on PyPI](https://pypi.org/project/documind-extract/0.1.0a1/)** · [Benchmark results, limitations and installation checks](docs/release.md)
 
 The Python distribution is **`documind-extract`**, the import is
 **`documind_extract`** and the terminal command is **`documind`**.
@@ -278,16 +278,18 @@ Use `docker-compose` on systems with the standalone Compose binary.
 
 ## SDK and CLI
 
-Use Python 3.11+ in a virtual environment. Install the developer preview from
-this checkout with `python -m pip install -e .` or add OCR with
-`python -m pip install -e '.[ocr]'`. After the first public release, the
-equivalent PyPI commands will be available.
+Use Python 3.11+ in a virtual environment. Install the developer preview
+from [PyPI](https://pypi.org/project/documind-extract/) with the core SDK or
+the optional OCR runtime.
 
 ```sh
-python -m pip install --pre documind-extract
+python -m pip install documind-extract==0.1.0a1
 # Optional local OCR
-python -m pip install --pre 'documind-extract[ocr]'
+python -m pip install 'documind-extract[ocr]==0.1.0a1'
 ```
+
+For development from a checkout, use `python -m pip install -e .` or
+`python -m pip install -e '.[ocr]'`.
 
 The SDK installation includes the CLI. These examples use synthetic documents
 from the checkout. Replace the paths with your own files as needed.
