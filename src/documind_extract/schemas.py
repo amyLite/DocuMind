@@ -109,6 +109,45 @@ class Check(_Contract):
     calculation: Calculation | None = None
 
 
+class Table(_Contract):
+    """Ordered source cells. A missing cell stays null, even with duplicate headings."""
+
+    page: PositiveInt
+    headers: tuple[Span, ...] = SchemaField(min_length=2, max_length=64)
+    rows: tuple[tuple[Span | None, ...], ...] = SchemaField(min_length=1, max_length=1000)
+    role: Literal["reference", "summary", "charges", "unclassified"] = "unclassified"
+
+    @model_validator(mode="after")
+    def rectangular(self) -> Self:
+        for row in (self.headers, *self.rows):
+            if len(row) != len(self.headers) or any(c and c.page != self.page for c in row):
+                raise ValueError("Table cells must match the header width and page")
+        return self
+
+
+class CellRef(_Contract):
+    """Zero-based position within the ordered tables of a scan."""
+
+    table: int = SchemaField(ge=0)
+    row: int = SchemaField(ge=0)
+    column: int = SchemaField(ge=0)
+
+
+class TableLink(_Contract):
+    source: CellRef
+    target: CellRef
+
+
+class Coverage(_Contract):
+    """Coverage counts are about extracted evidence, never a confidence score."""
+
+    charge_rows: int = SchemaField(ge=0)
+    checked_rows: int = SchemaField(ge=0)
+    unresolved_checks: int = SchemaField(ge=0)
+    unclassified_tables: int = SchemaField(ge=0)
+    gaps: tuple[NonEmpty, ...] = ()
+
+
 class ScanResult(_Contract):
     """Completed extraction. Missing fields use null instead of fabricated evidence."""
 
@@ -120,6 +159,9 @@ class ScanResult(_Contract):
     fields: dict[NonEmpty, Field | None]
     line_items: tuple[dict[NonEmpty, Field | None], ...] = ()
     transactions: tuple[dict[NonEmpty, Field | None], ...] = ()
+    tables: tuple[Table, ...] = ()
+    links: tuple[TableLink, ...] = ()
+    coverage: Coverage | None = None
     checks: tuple[Check, ...] = ()
     warnings: tuple[NonEmpty, ...] = ()
     engine_versions: dict[NonEmpty, NonEmpty] = SchemaField(default_factory=dict)
@@ -142,6 +184,21 @@ class ScanResult(_Contract):
         methods = {page.number: page.method for page in self.pages}
         if len(methods) != len(self.pages):
             raise ValueError("Page numbers must be unique")
+        for table in self.tables:
+            for cells in (table.headers, *table.rows):
+                if any(c and methods.get(c.page) not in ("mixed", c.source) for c in cells):
+                    raise ValueError("Table evidence must match a recorded page and method")
+        for link in self.links:
+            for ref in (link.source, link.target):
+                try:
+                    if not self.tables[ref.table].rows[ref.row][ref.column]:
+                        raise ValueError("Link refers to an empty cell")
+                except IndexError:
+                    raise ValueError("Invalid table reference") from None
+        if self.coverage and self.coverage.checked_rows > self.coverage.charge_rows:
+            raise ValueError("Checked rows exceed charge rows")
+        if self.status == "accepted" and self.coverage and self.coverage.gaps:
+            raise ValueError("Cannot accept incomplete coverage")
         for row in (self.fields, *self.line_items, *self.transactions):
             for field in row.values():
                 if self.status == "accepted" and (

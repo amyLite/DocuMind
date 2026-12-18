@@ -8,15 +8,22 @@ from .totals import NUMBER
 
 AWB = r"[0-9]{3}[- ]?[0-9]{8}"
 WEIGHT = r"[0-9]{1,12}(?:\.[0-9]{1,6})?"
-_KG = rf"({WEIGHT}) *kg"
-_RATE = rf"([A-Z]{{3}}) +({NUMBER}) */ *kg"
+GROUPED = r"[1-9][0-9]{0,2}(?:,[0-9]{3}){1,3}(?:\.[0-9]{1,6})?"
+_KG = rf"({WEIGHT}|{GROUPED}) *kg"
+_RATE = rf"([A-Z]{{3}}) +({NUMBER}) *(?:/ *|per +)kg"
 TERMS = {
-    "po_weight_basis": r"bill the higher of gross and volum(?:e|etric) weight",
-    "po_kg_charges": r"all kg charges use that chargeable weight",
-    "po_fuel_surcharge": rf"fuel surcharge +{_RATE}",
-    "po_security_screening": rf"security screening +{_RATE}",
-    "po_documentation": rf"(?:AWB )?documentation +([A-Z]{{3}}) +({NUMBER}) +once per AWB",
-    "po_service_credit": r"service credits reduce the amount due",
+    "po_weight_basis": r"(?:bill|use) the (?:higher|greater) of gross and volum(?:e|etric) weight",
+    "po_kg_charges": r"all (?:per )?kg charges use (?:that )?chargeable weight",
+    "po_fuel_surcharge": rf"fuel surcharge(?: rate)? *:? *{_RATE}",
+    "po_security_screening": rf"security screening(?: rate)? *:? *{_RATE}",
+    "po_documentation": rf"(?:AWB )?documentation +([A-Z]{{3}}) +({NUMBER})"
+    r" +once per (?:AWB|air waybill)",
+    "po_service_credit": r"service credits (?:reduce|are deducted from) the amount due",
+    "po_fuel_discount": (
+        rf"(?:for )?shipments (?:exceeding|over) ({WEIGHT}|{GROUPED}) *kg,? "
+        r"(?:receive|qualify for|apply) (?:a )?([0-9]{1,2}(?:\.[0-9]{1,2})?)% "
+        r"(?:off|discount on) (?:the )?fuel(?: surcharge)?,? excluding refrigerated cargo"
+    ),
 }
 FREIGHT = rf"({NUMBER}) +([A-Z]{{3}}) */ *kg"
 REBATE = rf"agreed rebate of +([A-Z]{{3}}) +({NUMBER})(?: +for .+)?"
@@ -51,6 +58,8 @@ def discover(layout: list[list[Token]], found: Observations) -> None:
                 text = part.text.rstrip(".:")
                 if match := re.fullmatch(rf"(?:air waybill|AWB) *:? +({AWB})", text, re.I):
                     found[page + "air_waybill"].append((part.span(match.start(1), match.end(1)),))
+                if match := re.fullmatch(r"(?:cargo|shipment) type *: *(.{1,40})", text, re.I):
+                    found[page + "cargo_type"].append((part.span(*match.span(1)),))
                 key = _COLUMNS.get(text.lower())
                 if key and i + 1 < len(lines):
                     for value in lines[i + 1]:
@@ -67,9 +76,25 @@ def discover(layout: list[list[Token]], found: Observations) -> None:
                 if re.fullmatch(r"(?:PO|purchase order) billing terms", text, re.I):
                     terms_y = word.y
                 if terms_y is not None and 0 < word.y - terms_y < 0.25:
+                    # Keep unsupported conditions as evidence. An incomplete
+                    # exclusion must never be applied as an unconditional rate.
+                    if "fuel" in text.lower() and ("%" in text or "discount" in text.lower()):
+                        found["po_fuel_discount"].append((part.span(),))
+                        continue
                     for name, pattern in TERMS.items():
                         if re.fullmatch(pattern, text, re.I):
                             found[name].append((part.span(),))
+                            break
+                    else:
+                        # A scoped, malformed or differently denominated rate can
+                        # invalidate a second, apparently unconditional rate.
+                        if rate := re.match(
+                            r"^(fuel surcharge|security screening)\b.*(?:rate|/|per |[0-9])",
+                            text,
+                            re.I,
+                        ):
+                            key = "po_" + rate[1].lower().replace(" ", "_")
+                            found[key].append((part.span(),))
                 if re.fullmatch(r"credit memo +[\w/-]+", text, re.I):
                     memo_y = word.y
                 if memo_y is not None and 0 < word.y - memo_y < 0.06:

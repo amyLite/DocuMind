@@ -18,6 +18,19 @@ test.beforeEach(async ({ page, baseURL }) => {
   await page.goto('/')
 })
 
+test('a server failure offers recovery and allows retrying the same file', async ({ page }) => {
+  await page.route(
+    '**/v1/scan',
+    (route) => route.fulfill({ status: 500, body: 'Internal Server Error' }),
+    { times: 1 },
+  )
+  const input = page.locator('input[type=file]')
+  await input.setInputFiles(fixture('conflict.pdf'))
+  await expect(page.getByText(/HTTP 500.*Restart DocuMind/)).toBeVisible()
+  await input.setInputFiles(fixture('conflict.pdf'))
+  await expect(page.getByText('Invoice total mismatch')).toBeVisible()
+})
+
 test('select and fix the mismatch, export with evidence, reset and clear', async ({ page }) => {
   await page.locator('input[type=file]').setInputFiles(fixture('conflict.pdf'))
   await page.getByText('Invoice total mismatch').click()
@@ -40,7 +53,8 @@ test('select and fix the mismatch, export with evidence, reset and clear', async
   await expect(input).toHaveValue('1050.00')
   await expect(page.getByText('Invoice total mismatch')).toBeVisible()
   await page.getByRole('button', { name: 'Apply' }).click()
-  await expect(page.getByText(/No mismatches found/)).toBeVisible()
+  await expect(page.getByText(/No charge rows extracted/)).toBeVisible()
+  await expect(page.getByText(/No mismatches found/)).toHaveCount(0)
   await page.getByRole('button', { name: 'Checks' }).click()
   await expect(page.locator('.check.pass')).toContainText('Invoice total')
   await page.getByRole('button', { name: 'Export' }).click()
@@ -252,4 +266,83 @@ test('cargo checks open the affected charge and recalculate after an edit', asyn
   await expect(page.getByLabel('Edit Quantity', { exact: true })).toHaveValue('30')
   await page.getByRole('button', { name: 'Use calculated weight' }).click()
   await expect(page.getByLabel('Edit Quantity', { exact: true })).toHaveValue('20')
+})
+
+test('an uncertain label explains its evidence and reset restores the warning', async ({ page }) => {
+  const buffer = execFileSync('python', [
+    '-c',
+    `from reportlab.pdfgen.canvas import Canvas
+import sys
+pdf = Canvas(sys.stdout.buffer)
+for i, text in enumerate(["Invoice", "Currency: AED", "Tax 0.00", "Invoice totai 40.00"]):
+    pdf.drawString(35,720-i*25,text)
+pdf.save()`,
+  ])
+  await page.locator('input[type=file]').setInputFiles({ name: 'label.pdf', mimeType: 'application/pdf', buffer })
+  await page.getByRole('button', { name: 'Checks', exact: true }).click()
+  await page.getByRole('button', { name: /close spelling match/ }).click()
+  await expect(page.getByTestId('highlight')).toBeVisible()
+  await expect(page.getByText(/close spelling match/)).toBeVisible()
+  await page.getByLabel('Edit Total', { exact: true }).fill('41.00')
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await page.getByText('41.00', { exact: true }).click()
+  await expect(page.getByText(/close spelling match/)).toHaveCount(0)
+  await page.getByText('Reset', { exact: true }).click()
+  await page.getByText('40.00', { exact: true }).click()
+  await expect(page.getByText(/close spelling match/)).toBeVisible()
+})
+
+test('six-page cargo review links the original duplicate and applies the fuel discount', async ({ page }) => {
+  const buffer = execFileSync('python', [
+    '-c',
+    `import sys, runpy
+test = runpy.run_path('../../tests/integration/test_phase2_billing.py')
+sys.stdout.buffer.write(test["cargo"](discount=test["DISCOUNT"], weight=1200, kind="Non-refrigerated"))`,
+  ])
+  await page.locator('input[type=file]').setInputFiles({ name: 'terms.pdf', mimeType: 'application/pdf', buffer })
+  const checks = page.getByRole('button', { name: 'Checks', exact: true })
+  await checks.click()
+  await page.getByRole('button', { name: /Line 40 · Duplicate documentation/ }).click()
+  const calc = page.getByRole('group', { name: 'Mismatch calculation' })
+  await expect(calc).toContainText('page 2, line 13')
+  await page.getByRole('button', { name: 'View original charge on page 2' }).click()
+  await expect(page.getByText('Page 2 of 6', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('Edit Amount', { exact: true })).toHaveValue('320.00')
+  await checks.click()
+  await page.getByRole('button', { name: /Line 10 · Fuel discount/ }).click()
+  await expect(calc).toContainText('AED 1,920.00')
+  await expect(calc).toContainText('20% off fuel')
+  await page.getByRole('button', { name: 'Use calculated amount' }).click()
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await checks.click()
+  await expect(page.locator('.check.pass').filter({ hasText: 'Line 10 · Fuel discount' })).toHaveCount(1)
+})
+
+test('schedule component corrections, cross-table evidence and included transfers', async ({ page }) => {
+  const buffer = execFileSync('python', ['-c',
+    "import sys; sys.path.insert(0, '../..'); from benchmarks.layout_samples import consolidated; sys.stdout.buffer.write(consolidated(right=True))",
+  ])
+  await page.locator('input[type=file]').setInputFiles({ name: 'ledger.pdf', mimeType: 'application/pdf', buffer })
+  await expect(page.getByText('8 of 8 rows individually checked')).toBeVisible()
+  const checks = page.getByRole('button', { name: 'Checks', exact: true })
+  await checks.click()
+  await expect(page.locator('.check.fail')).toHaveCount(9)
+  await page.getByRole('button', { name: /Line H1 · Handling charge/ }).click()
+  const calc = page.getByRole('group', { name: 'Mismatch calculation' })
+  await expect(calc).toContainText('AED 100.00')
+  await expect(page.getByLabel('Edit Handling', { exact: true })).toHaveValue('115.00')
+  await page.getByRole('button', { name: 'Use calculated amount' }).click()
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await checks.click()
+  await expect(page.locator('.check.pass').filter({ hasText: 'Line H1 · Handling charge' })).toHaveCount(1)
+  await page.getByRole('button', { name: /Line S2 · Transfer already included/ }).click()
+  await page.getByRole('button', { name: 'View original charge on page 4' }).click()
+  await expect(page.getByLabel('Edit Transfer', { exact: true })).toHaveValue('45.00')
+  await page.getByRole('button', { name: 'Tables', exact: true }).click()
+  const table = page.getByRole('table', { name: 'Page 5 charges' })
+  await table.getByRole('button', { name: '32155501001' }).click()
+  await expect(page.getByText('Page 5 of 6', { exact: true })).toBeVisible()
+  await table.getByRole('button', { name: 'See p. 2' }).last().click()
+  await expect(page.getByText('Page 2 of 6', { exact: true })).toBeVisible()
+  await expect(page.getByTestId('highlight')).toBeVisible()
 })

@@ -28,7 +28,11 @@ export async function request<T>(
   })
   if (!response.ok) {
     const error = await response.json().catch(() => null)
-    throw new Error(error?.detail || 'Could not process this request. Try a different document.')
+    const fallback =
+      response.status >= 500
+        ? `Local server error (HTTP ${response.status}). Restart DocuMind and reload the page.`
+        : `Request failed (HTTP ${response.status}). Check the submitted information and try again.`
+    throw new Error(error?.detail || fallback)
   }
   return response.json()
 }

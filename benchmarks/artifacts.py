@@ -82,6 +82,17 @@ def check_archives(wheel: Path, source: Path) -> None:
             raise ValueError(f"Missing SDK files: {sorted(files)}")
 
 
+def build_installer(wheel: Path) -> Path:
+    """Ship the verified SDK and a standard-library bootstrap in a single Python zipapp."""
+    output = wheel.with_name("documind-setup.pyz")
+    with zipfile.ZipFile(wheel) as sdk:
+        bootstrap = sdk.read("documind_extract/installer.py")
+    with zipfile.ZipFile(output, "w") as bundle:
+        bundle.writestr("__main__.py", bootstrap + b"\nmain(archive=Path(sys.argv[0]))\n")
+        bundle.write(wheel, wheel.name)
+    return output
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
@@ -95,7 +106,7 @@ def main() -> None:
     schema.write_text(
         json.dumps(ScanResult.model_json_schema(mode="serialization"), indent=2) + "\n"
     )
-    files = [wheel, source, schema]
+    files = [wheel, source, schema, build_installer(wheel)]
     if args.openapi:
         spec = json.loads(args.openapi.read_bytes())
         if "post" not in spec["paths"]["/v1/scan"]:

@@ -61,7 +61,7 @@ def test_report_counts_documents_once_and_times_every_pass() -> None:
     assert len(report["measurements"]) == 40
     for sample in report["measurements"]:
         stages = sample["stages_ms"]
-        assert set(stages) == {"read", "native", "extract", "validate", "total"}
+        assert set(stages) == {"read", "native", "layout", "match", "extract", "validate", "total"}
         assert min(stages.values()) >= 0
         assert sum(v for k, v in stages.items() if k != "total") <= stages["total"] + 1e-6
     assert percentiles([2, 9, 1, 8]) == {"count": 4, "p50": 2, "p95": 9}

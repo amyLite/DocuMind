@@ -42,6 +42,21 @@ class OcrPage:
         self.transform = transform
         self.native = native
         self.method: Literal["native", "ocr", "mixed"] = "mixed" if native else "ocr"
+        if native:
+            # Suppress only spatially coincident, identical readings of the same word.
+            # Conflicting values and repeated charges on different rows must survive.
+            known: dict[str, list[BoundingBox]] = {}
+            for token in native.table_words():
+                known.setdefault(token.span.raw.casefold(), []).append(token.span.bbox)
+
+            def duplicate(word: Word) -> bool:
+                x, y, r, b = transform.inverse(word.box)
+                return any(
+                    left <= (x + r) / 2 <= right and top <= (y + b) / 2 <= bottom
+                    for left, top, right, bottom in known.get(word.text.casefold(), [])
+                )
+
+            words = [w for w in words if not duplicate(w)]
         self.rows = lines(words)
         self.labels = [" ".join(w.text for w in row) for row in self.rows]
         self.text = (native.text + "\n" if native else "") + "\n".join(self.labels)
@@ -57,6 +72,7 @@ class OcrPage:
                 box = self.transform.inverse(word.box)
                 if box[0] >= box[2] or box[1] >= box[3]:
                     continue
+                self.scores[box] = word.score
                 left, top, end, base = word.box
                 layout = (
                     x + left / width * (right - x),

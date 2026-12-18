@@ -9,9 +9,10 @@ from pathlib import Path
 from time import perf_counter
 from typing import Literal
 
-from .errors import EngineUnavailableError, InvalidDocumentError
+from .errors import DocumentLimitError, EngineUnavailableError, InvalidDocumentError
 from .extract.classify import statement_route
 from .extract.invoice import extract_invoice
+from .extract.relations import link_tables
 from .extract.statement import extract_statement
 from .ingest.native import NativePage, native_pages, read_document
 from .ingest.render import render
@@ -19,10 +20,16 @@ from .ocr import load_engine
 from .ocr.base import OcrEngine
 from .ocr.page import OcrPage, SearchPage
 from .ocr.preprocess import prepare
-from .ocr.retry import retry_total
-from .schemas import BoundingBox, Field, ScanResult
+from .ocr.retry import retry_amount
+from .schemas import BoundingBox, Field, ScanResult, Table
+from .validate.coverage import coverage
 from .validate.invoice import validate_invoice
 from .validate.statement import validate_statement
+
+_PDFPLUMBER_VERSION = version("pdfplumber")
+_MAX_RETRIES = 2
+_RETRY_DEADLINE_SECONDS = 55
+_OCR_THRESHOLD = 0.85
 
 
 class DocumentScanner:
@@ -78,8 +85,10 @@ class DocumentScanner:
         is_pdf = data.startswith(b"%PDF-")
         loaded = perf_counter()
         times = {"read": (loaded - started) * 1000, "native": 0.0}
-        engines = {"pdfplumber": version("pdfplumber")} if is_pdf else {}
+        engines = {"pdfplumber": _PDFPLUMBER_VERSION} if is_pdf else {}
         evidence: dict[int, tuple[float, dict[BoundingBox, float]]] = {}
+
+        unreadable: set[int] = set()
 
         def recognize(number: int, native: NativePage | None = None) -> OcrPage:
             before = perf_counter()
@@ -93,7 +102,10 @@ class DocumentScanner:
             if region:
                 transform = replace(transform, region=region)
             ready = perf_counter()
-            page = OcrPage(number, engine.recognize(corrected), transform, native)
+            words = engine.recognize(corrected)
+            if not any(word.text.strip() for word in words):
+                unreadable.add(number)
+            page = OcrPage(number, words, transform, native)
             evidence[number] = (transform.angle, page.scores)
             for stage, elapsed in (
                 ("engine_setup", initialized - before),
@@ -111,7 +123,7 @@ class DocumentScanner:
             before = perf_counter()
             for page in native_pages(data, self.max_pages):
                 times["native"] += (perf_counter() - before) * 1000
-                if not page.text.strip():
+                if not page.text.strip() or (page.suspect and self._ocr is not None):
                     yield recognize(page.number)
                 elif page.body_region and self._ocr is not None:
                     yield recognize(page.number, page)
@@ -128,10 +140,11 @@ class DocumentScanner:
         warnings: tuple[str, ...] = ()
         items: tuple[dict[str, Field | None], ...] = ()
         transactions: tuple[dict[str, Field | None], ...] = ()
+        tables: tuple[Table, ...] = ()
         if statement:
             pages, fields, transactions, warnings = extract_statement(documents, locale)
         else:
-            pages, fields, items = extract_invoice(documents, locale)
+            pages, fields, items, warnings, tables = extract_invoice(documents, locale, times)
         extracted = perf_counter()
         times["extract"] = max(
             0.0,
@@ -141,30 +154,59 @@ class DocumentScanner:
         if statement:
             checks, reasons = validate_statement(fields, transactions, warnings)
         else:
-            checks, reasons = validate_invoice(fields, items)
+            checks, reasons = validate_invoice(fields, items, tables)
         times["validate"] = (perf_counter() - extracted) * 1000
-        total = fields.get("total")
-        if total and total.source == "ocr":
-            angle, scores = evidence[total.page]
-            if (
-                total.value is None
-                or scores[total.bbox] < 0.85
-                or any(
-                    check.id in ("invoice_sum", "payment_balance") and check.outcome == "fail"
-                    for check in checks
-                )
-            ):
+        if evidence and not statement:
+            for page_info in pages:
+                if page_info.number in unreadable or (
+                    page_info.method == "ocr" and not evidence[page_info.number][1]
+                ):
+                    warnings += (f"page_{page_info.number}_no_readable_text",)
+            retries = 0
+            seen: set[tuple[int, BoundingBox]] = set()
+            targets = [
+                (key, fields, key)
+                for key in ("total", "subtotal", "tax", "balance_due", "amount_paid")
+            ]
+            targets.extend((f"item_{i}_amount", row, "amount") for i, row in enumerate(items, 1))
+            for key, container, name in targets:
+                field = container.get(name)
+                if not field or field.source != "ocr" or field.candidates:
+                    continue
+                angle, scores = evidence[field.page]
+                if field.value is not None and scores.get(field.bbox, 1.0) >= _OCR_THRESHOLD:
+                    continue
+                if (field.page, field.bbox) in seen:
+                    continue
+                seen.add((field.page, field.bbox))
+                if retries >= _MAX_RETRIES or perf_counter() - started >= _RETRY_DEADLINE_SECONDS:
+                    warnings += (f"ocr_{key}_retry_budget",)
+                    continue
+                retries += 1
                 before = perf_counter()
-                fields["total"], check = retry_total(data, total, self._engine(total.page), angle)
+                try:
+                    container[name], check = retry_amount(
+                        data, field, self._engine(field.page), angle, key
+                    )
+                except DocumentLimitError:
+                    warnings += (f"ocr_{key}_retry_size",)
+                    continue
+                except EngineUnavailableError:
+                    warnings += (f"ocr_{key}_retry_unavailable",)
+                    continue
+                finally:
+                    times["retry"] = times.get("retry", 0.0) + (perf_counter() - before) * 1000
                 checks += (check,)
                 if check.outcome != "pass":
-                    reasons += ("ocr_total_unresolved",)
-                times["retry"] = (perf_counter() - before) * 1000
+                    reasons += (f"ocr_{key}_unresolved",)
         result = ScanResult(
             document_type="bank_statement" if statement else "invoice",
             transactions=transactions,
             warnings=warnings,
             pages=pages,
+            tables=tables,
+            coverage=None if statement else coverage(items, tables, checks, warnings, fields),
+            links=link_tables(tables),
             fields=fields,
             line_items=items,
             checks=checks,

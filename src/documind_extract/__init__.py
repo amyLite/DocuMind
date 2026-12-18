@@ -9,12 +9,29 @@ from .errors import (
 from .ocr import rapidocr_ready
 from .review import Edit, Review, review_document, review_invoice
 from .scanner import DocumentScanner
-from .schemas import SCHEMA_VERSION, BoundingBox, Calculation, Check, Field, Page, ScanResult, Span
+from .schemas import (
+    SCHEMA_VERSION,
+    BoundingBox,
+    Calculation,
+    CellRef,
+    Check,
+    Coverage,
+    Field,
+    Page,
+    ScanResult,
+    Span,
+    Table,
+    TableLink,
+)
 
 __all__ = [
     "SCHEMA_VERSION",
     "BoundingBox",
     "Calculation",
+    "CellRef",
+    "Coverage",
+    "Table",
+    "TableLink",
     "Check",
     "DocuMindError",
     "DocumentLimitError",

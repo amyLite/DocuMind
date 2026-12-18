@@ -3,9 +3,10 @@
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 
 from ..extract.invoice.totals import PAGE_SUBTOTAL, decimal_places
-from ..schemas import Check
+from ..schemas import Check, Table
 from .cargo import CargoChecks
 from .common import Item, compare, money
+from .schedules import Schedules, reconcile, summary_amount
 
 REQUIRED = ("invoice_id", "supplier", "issue_date", "currency", "total")
 
@@ -31,7 +32,9 @@ def _adjustments(
     return base, basis
 
 
-def _invoice_checks(fields: Item, currency: str | None, reasons: list[str]) -> list[Check]:
+def _invoice_checks(
+    fields: Item, currency: str | None, reasons: list[str], tables: tuple[Table, ...]
+) -> list[Check]:
     subtotal = money(fields.get("subtotal"), currency)
     total = money(fields.get("total"), currency)
     adjusted, basis = (
@@ -51,6 +54,11 @@ def _invoice_checks(fields: Item, currency: str | None, reasons: list[str]) -> l
     if not fields.get("tax_included"):
         gross = net + tax if net is not None and tax is not None else None
         basis += " + tax"
+    if subtotal is None and tax is not None and not fields.get("net_amount"):
+        schedules = summary_amount(tables, currency, fields)
+        if schedules is not None:
+            gross = schedules + tax
+            basis = "Sum of printed schedules + tax"
     checks.append(compare("invoice_sum", total, gross, basis))
     if fields.get("amount_paid") or fields.get("balance_due"):
         paid = money(fields.get("amount_paid"), currency)
@@ -71,11 +79,16 @@ def _invoice_checks(fields: Item, currency: str | None, reasons: list[str]) -> l
 
 
 def _item_checks(
-    items: tuple[Item, ...], fields: Item, currency: str | None, reasons: list[str]
+    items: tuple[Item, ...],
+    fields: Item,
+    currency: str | None,
+    reasons: list[str],
+    tables: tuple[Table, ...],
 ) -> list[Check]:
     checks = []
     quantum = Decimal(1).scaleb(-decimal_places(currency))
     cargo = CargoChecks(fields, currency, quantum)
+    schedules = Schedules(fields, items, tables, currency, quantum)
     amounts = []
     by_page: dict[int, list[Decimal | None]] = {}
     for index, row in enumerate(items, 1):
@@ -97,7 +110,9 @@ def _item_checks(
         unclear_tax = "tax" in row and "net_amount" not in row
         if unclear_tax:
             reasons.append(f"item_{index}_unclear_tax_basis")
-        if rule := cargo.check(index, row, reasons):
+        if schedule_checks := schedules.check(index, row):
+            checks.extend(schedule_checks)
+        elif rule := cargo.check(index, row, reasons):
             checks.append(rule)
         elif "quantity" in row or "unit_price" in row:
             quantity = row.get("quantity")
@@ -149,6 +164,10 @@ def _item_checks(
                     f"Sum of line items on page {match[1]}",
                 )
             )
+    if any(t.role == "summary" for t in tables):
+        if set(page_totals) != set(by_page):
+            reasons.append("missing_schedule_subtotal")
+        return checks
     # For itemized shipments reconcile each level once. A page arithmetic
     # error must not also be reported as a separate combined-subtotal error.
     if by_page and by_page.keys() == page_totals.keys() and all("air_waybill" in r for r in items):
@@ -174,7 +193,7 @@ def _item_checks(
 
 
 def validate_invoice(
-    fields: Item, items: tuple[Item, ...] = ()
+    fields: Item, items: tuple[Item, ...] = (), tables: tuple[Table, ...] = ()
 ) -> tuple[tuple[Check, ...], tuple[str, ...]]:
     reasons = ["uncalibrated_policy"]
     for key, field in fields.items():
@@ -187,8 +206,9 @@ def validate_invoice(
     currency = code.value if code and isinstance(code.value, str) else None
     with localcontext() as context:
         context.prec = 50
-        checks = _invoice_checks(fields, currency, reasons)
+        checks = _invoice_checks(fields, currency, reasons, tables)
+        checks.extend(reconcile(fields, tables, currency))
         if items:
-            checks.extend(_item_checks(items, fields, currency, reasons))
+            checks.extend(_item_checks(items, fields, currency, reasons, tables))
     reasons.extend(f"{check.id}_mismatch" for check in checks if check.outcome == "fail")
     return tuple(checks), tuple(dict.fromkeys(reasons))

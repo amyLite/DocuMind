@@ -10,6 +10,7 @@ from pathlib import Path
 
 import psutil
 from fastapi import HTTPException, Request
+from pydantic import ValidationError
 
 from documind_extract import ScanResult
 
@@ -78,4 +79,12 @@ async def scan(request: Request, data: bytes, kind: str, locale: str, ocr: bool)
             raise HTTPException(status, message)
         if len(output) > 1_800_000:
             raise HTTPException(413, "Scan result is too large for local review.")
-        return ScanResult.model_validate_json(output)
+        try:
+            return ScanResult.model_validate_json(output)
+        except ValidationError:
+            # A fresh worker can load a newer SDK than the running API. Validation
+            # errors include document contents, so keep them out of server logs.
+            raise HTTPException(
+                503,
+                "Incompatible scan result. Restart the local DocuMind server and reload the page.",
+            ) from None

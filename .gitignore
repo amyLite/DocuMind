@@ -38,6 +38,7 @@ benchmarks/local/
 !/models/manifest.json
 *.onnx
 *.safetensors
+*.gguf
 *.pt
 
 # Generated benchmark runs

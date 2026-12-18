@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "documind-extract"
-version = "0.1.0a2"
+version = "0.1.0a3"
 description = "Extract invoice line items and bank statement transactions from PDFs and images with offline OCR and financial checks."
 readme = "PYPI.md"
 keywords = [
@@ -43,6 +43,7 @@ Examples = "https://github.com/amyLite/DocuMind/tree/main/examples"
 
 [project.scripts]
 documind = "documind_extract.cli:main"
+documind-install = "documind_extract.installer:main"
 
 [project.optional-dependencies]
 ocr = ["rapidocr==3.10.1", "onnxruntime==1.32.0"]
@@ -65,6 +66,7 @@ packages = ["src/documind_extract"]
 
 [tool.hatch.build.targets.sdist]
 include = [
+    "/install.py",
     "/src/documind_extract/**/*.py",
     "/src/documind_extract/py.typed",
     "/models/manifest.json",

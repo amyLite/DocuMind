@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from ...ingest.geometry import Token, span_for
 from ...schemas import Span
-from . import header, totals
+from . import header, labels, totals
 
 Observations = dict[str, list[tuple[Span, ...]]]
 _LABEL = re.compile(r"([A-Za-z][A-Za-z0-9 ./&()_#'-]{0,54}?)\s*:\s*(?!//)")
@@ -93,6 +93,10 @@ def _key(label: str) -> str | None:
     for key, pattern in header.LABELS.items():
         if re.fullmatch(pattern, label, re.I):
             return key
+    if alternate := labels.HEADERS.get(labels.normalize(label)):
+        return alternate
+    if labels.match_money(label):
+        return None
     name = re.sub("[^a-z0-9]+", "_", label.lower()).strip("_")
     name = _ALIASES.get(name, name)
     if name in _RESERVED or len(name.split("_")) > 7:
@@ -301,7 +305,53 @@ def _side_by_side(line: list[Part], found: Observations) -> None:
             break
 
 
-def discover(layout: list[list[Token]], consumed: set[int]) -> tuple[Observations, list[Span]]:
+_MONEY_END = re.compile(
+    rf"(?: +| *: *)((?:[A-Z]{{3}} +)?{totals.NUMBER}(?: +[A-Z]{{3}})?)$", re.ASCII
+)
+_SUMMARY_CONTEXT = re.compile(r"^(?:sub ?total|tax|vat|grand total|total|payments?|paid)\b", re.I)
+
+
+def _alternate_amount(
+    line: list[Part], found: Observations, summary: bool, weak: set[Span]
+) -> None:
+    if len(line) > 2:
+        return
+    first = line[0]
+    amount = line[-1]
+    text = amount.text
+    if not text or len(text) > 100 or not any(c.isdigit() for c in text):
+        return
+    if len(line) == 2:
+        label = first.text.rstrip(" :")
+        start = 0
+    else:
+        # Try the longest label first. VAT is a tax label, never a currency here.
+        end = _MONEY_END.search(text)
+        if not end:
+            return
+        start = end.start(1)
+        if text[start : start + 4] in ("VAT ", "TAX "):
+            start += 4
+        label = text[:start].rstrip(" :")
+    if not label or _SUMMARY.fullmatch(label):
+        return
+    match = labels.match_money(label, fuzzy=summary)
+    if not match:
+        return
+    value, code = totals.parse_amount(text[start:])
+    if value is None or (not match.exact and not summary):
+        return
+    observation = amount.span(start)
+    if not match.exact:
+        weak.add(observation)
+    found[match.key].append((observation,))
+    if code and (currency := re.search(r"\b[A-Z]{3}\b", text[start:])):
+        found["currency"].append((amount.span(start + currency.start(), start + currency.end()),))
+
+
+def discover(
+    layout: list[list[Token]], consumed: set[int], weak: set[Span]
+) -> tuple[Observations, list[Span]]:
     found: Observations = defaultdict(list)
     footers: list[Span] = []
     for source in ("native", "ocr"):
@@ -314,6 +364,7 @@ def discover(layout: list[list[Token]], consumed: set[int]) -> tuple[Observation
         inferred: list[Span] = []
         school_header = False
         buyer_block = False
+        last_summary = -1.0
         for i, line in enumerate(lines):
             lead = line[0]
             y = lead.words[0].y
@@ -334,6 +385,9 @@ def discover(layout: list[list[Token]], consumed: set[int]) -> tuple[Observation
                 _contacts(line, lines[i + 1 : i + 6], found)
                 if number := _title_id(line, following):
                     found["invoice_id"].append((number,))
+            _alternate_amount(line, found, 0 <= y - last_summary <= 0.18, weak)
+            if _SUMMARY_CONTEXT.match(lead.text):
+                last_summary = y
             _side_by_side(line, found)
             for key, spans in _pairs(line, following, after):
                 if y < 0.30 and not buyer_block:

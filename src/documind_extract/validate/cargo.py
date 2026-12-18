@@ -3,7 +3,7 @@
 import re
 from decimal import ROUND_HALF_UP, Decimal
 
-from ..extract.invoice.cargo import AWB, FREIGHT, REBATE, TERMS, WEIGHT
+from ..extract.invoice.cargo import AWB, FREIGHT, GROUPED, REBATE, TERMS, WEIGHT
 from ..extract.invoice.totals import parse_amount
 from ..schemas import Check
 from .common import Item, compare, money
@@ -34,6 +34,12 @@ def _awb(value: str) -> str:
     return re.sub(r"[- ]", "", value) if re.fullmatch(AWB, value) else ""
 
 
+def _weight(raw: str) -> Decimal | None:
+    if re.fullmatch(WEIGHT, raw) or re.fullmatch(GROUPED, raw):
+        return Decimal(raw.replace(",", ""))
+    return None
+
+
 class CargoChecks:
     """Only one documentation charge may survive for each explicitly covered AWB."""
 
@@ -42,6 +48,11 @@ class CargoChecks:
         self.currency = currency
         self.quantum = quantum
         self.documentation: dict[str, str] = {}
+        self.clauses = {k: _clause(fields, k) for k in TERMS}
+
+    def _source(self, key: str) -> str:
+        field = self.fields.get(key)
+        return f" on page {field.page}" if field and field.page else ""
 
     def check(self, index: int, row: Item, reasons: list[str]) -> Check | None:
         # Do not override the ordinary discount, fee or tax calculations.
@@ -70,12 +81,22 @@ class CargoChecks:
         route = _text(fields, page + "route")
         location = f" ({route})" if route else ""
         wrong_section = bool(awb and _awb(section) and awb != _awb(section))
-        if service in {"documentation", "awb documentation"} and awb:
-            clause = _clause(fields, "po_documentation")
+
+        def unknown(reason: str) -> Check:
+            reasons.append(item + reason)
+            return Check(id=item + "billing_terms", outcome="unknown")
+
+        if service in {"documentation", "awb documentation"}:
+            if not awb and "po_documentation" in fields:
+                return unknown("unverified_documentation")
+            clause = self.clauses["po_documentation"]
+            if "po_documentation" in fields and _rate(clause, self.currency) is None:
+                return unknown("unverified_documentation")
             if clause and amount >= 0 and _rate(clause, self.currency) is not None:
                 if original := self.documentation.get(awb):
                     basis = (
-                        f"PO allows documentation once per AWB {waybill}. "
+                        f"PO{self._source('po_documentation')} allows documentation once "
+                        f"per AWB {waybill}. "
                         f"Already billed on {original}."
                     )
                     if wrong_section:
@@ -86,62 +107,105 @@ class CargoChecks:
                         Decimal(0).quantize(self.quantum),
                         basis,
                     )
-                if amount > 0:
+                if amount > 0 and not wrong_section:
                     line = _text(row, "line_number") or str(index)
                     self.documentation[awb] = f"page {cell.page}, line {line}{location}"
         if wrong_section:
-            reasons.append(item + "waybill_outside_shipment")
-            return None
-        if service == "service credit" and _clause(fields, "po_service_credit"):
+            return unknown("waybill_outside_shipment")
+        if service == "service credit":
+            if not self.clauses["po_service_credit"] or not awb or _awb(section) != awb:
+                return unknown("unverified_credit")
             memo = _text(fields, page + "credit_memo_rebate")
             rebate = _rate(re.fullmatch(REBATE, memo, re.I), self.currency)
             if rebate is None:
-                rebate = abs(quantity * price)
-                basis = "PO service credits reduce the amount due"
-            else:
-                basis = f"Credit memo on page {cell.page} reduces the amount due by {rebate:,.2f}"
+                return unknown("unverified_credit")
+            basis = f"Credit memo on page {cell.page} reduces the amount due by {rebate:,.2f}"
             return compare(
                 item + "service_credit",
                 amount,
                 -rebate.quantize(self.quantum, rounding=ROUND_HALF_UP),
                 basis,
             )
-        if _text(row, "unit").upper() != "KG" or not awb:
+        unit = _text(row, "unit").upper()
+        fuel = service == "fuel surcharge"
+        conditional = fuel and "po_fuel_discount" in fields
+        rate_key = "po_" + service.replace(" ", "_")
+        if conditional and (not awb or unit != "KG" or _awb(section) != awb):
+            return unknown("unverified_fuel_discount")
+        if unit != "KG" or not awb:
+            if service in ("security screening", "fuel surcharge") and rate_key in fields:
+                return unknown("unverified_billing_unit")
             return None
         weight = quantity
         rate = price
         facts = []
-        if _clause(fields, "po_weight_basis") and _clause(fields, "po_kg_charges"):
-            gross = _text(fields, page + "gross_weight_kg")
-            volume = _text(fields, page + "volume_weight_kg")
+        if "po_weight_basis" in fields or "po_kg_charges" in fields:
+            gross = _weight(_text(fields, page + "gross_weight_kg"))
+            volume = _weight(_text(fields, page + "volume_weight_kg"))
             if (
-                _awb(section) == awb
-                and re.fullmatch(WEIGHT, gross)
-                and re.fullmatch(WEIGHT, volume)
+                not self.clauses["po_weight_basis"]
+                or not self.clauses["po_kg_charges"]
+                or _awb(section) != awb
+                or gross is None
+                or volume is None
             ):
-                weight = max(Decimal(gross), Decimal(volume))
-                if weight != quantity:
-                    facts.append(f"Higher of gross {gross} and volume {volume} kg, billed {qty} kg")
-            else:
-                reasons.append(item + "unverified_chargeable_weight")
+                return unknown("unverified_chargeable_weight")
+            weight = max(gross, volume)
+            if weight != quantity:
+                facts.append(
+                    f"Higher of gross {gross} and volume {volume} kg, billed {qty} kg"
+                    f" (PO{self._source('po_weight_basis')})"
+                )
+        agreed = None
         if service == "air freight" and _awb(section) == awb:
-            match = re.fullmatch(FREIGHT, _text(fields, page + "freight_rate"), re.I)
+            rate_key = page + "freight_rate"
+            match = re.fullmatch(FREIGHT, _text(fields, rate_key), re.I)
             agreed = _rate(match, self.currency, reverse=True)
         elif service in ("fuel surcharge", "security screening"):
-            agreed = _rate(_clause(fields, "po_" + service.replace(" ", "_")), self.currency)
-        else:
-            agreed = None
+            agreed = _rate(self.clauses[rate_key], self.currency)
+        if (
+            service in ("fuel surcharge", "security screening", "air freight")
+            and rate_key in fields
+            and agreed is None
+        ):
+            return unknown("unverified_rate")
         if agreed is not None and agreed != price:
             rate = agreed
-            facts.append(f"PO {service} rate {rate:f}/kg, billed {price:f}/kg")
-        if not facts:
+            facts.append(
+                f"PO {service} rate {rate:f}/kg{self._source(rate_key)}, billed {price:f}/kg"
+            )
+
+        expected = weight * rate
+        if conditional:
+            term = self.clauses["po_fuel_discount"]
+            kind = _text(fields, page + "cargo_type").casefold()
+            if (
+                term is None
+                or agreed is None
+                or kind not in {"refrigerated", "non-refrigerated"}
+                or not self.clauses["po_weight_basis"]
+                or not self.clauses["po_kg_charges"]
+            ):
+                return unknown("unverified_fuel_discount")
+            threshold = Decimal(term[1].replace(",", ""))
+            percent = Decimal(term[2])
+            if weight > threshold and kind == "non-refrigerated":
+                expected *= 1 - percent / 100
+                facts.append(
+                    f"PO{self._source('po_fuel_discount')} gives {percent}% off fuel "
+                    f"above {threshold} kg for non-refrigerated cargo on page {cell.page}"
+                )
+        if not facts and not conditional:
             return None
-        expected = (weight * rate).quantize(self.quantum, rounding=ROUND_HALF_UP)
-        basis = ". ".join([*facts, f"{weight:,f} kg × {rate:,f}"])
+        expected = expected.quantize(self.quantum, rounding=ROUND_HALF_UP)
+        basis = ". ".join([f"{weight:,f} kg × {rate:,f}", *facts])
         # Once the amount is corrected, direct review to any remaining wrong input.
         if amount == expected:
             if weight != quantity:
                 return compare(item + "quantity", quantity, weight, basis)
-            return compare(item + "unit_price", price, rate, basis)
+            if price != rate:
+                return compare(item + "unit_price", price, rate, basis)
         rule = "chargeable_weight" if weight != quantity else "po_rate"
+        if conditional and price == rate and weight == quantity:
+            rule = "fuel_discount"
         return compare(item + rule, amount, expected, basis)

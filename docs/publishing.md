@@ -50,6 +50,10 @@ for archive in dist/pypi/*.whl dist/pypi/*.tar.gz; do
 done
 ```
 
+The release workflow runs the standalone installer on Windows, Linux and
+macOS before publishing. The separate `documind-setup` artifact contains
+`documind-setup.pyz`. Only the wheel and source archive go to PyPI.
+
 The wheel installs the SDK and CLI. The source distribution also contains
 synthetic examples, tests and benchmarks. The web workspace, local documents,
 model weights and generated reports stay outside both archives. Review the
@@ -85,7 +89,7 @@ the repository or a workflow file.
    reviewed release commit and workflow into `main` before running them.
 2. Open [Publish documind-extract](https://github.com/amyLite/DocuMind/actions/workflows/publish.yml).
    Choose **Run workflow**, select `main` and enter the exact version, e.g.
-   `0.1.0a2`. Leave **Publish this version to production PyPI** unchecked for a
+   `0.1.0a3`. Leave **Publish this version to production PyPI** unchecked for a
    dry run. Ordinary pushes and pull requests never publish.
 3. Inspect the test results, version, checksums and `python-distributions`
    artifact. For a public release, run again on the reviewed commit with the
@@ -100,7 +104,7 @@ the repository or a workflow file.
 ```sh
 check=$(mktemp -d)
 python -m venv "$check/venv"
-"$check/venv/bin/python" -m pip install --index-url https://pypi.org/simple 'documind-extract==0.1.0a2'
+"$check/venv/bin/python" -m pip install --index-url https://pypi.org/simple 'documind-extract==0.1.0a3'
 "$check/venv/bin/python" -I tests/verify_install.py
 "$check/venv/bin/documind" scan tests/fixtures/synthetic/clean.pdf
 ```

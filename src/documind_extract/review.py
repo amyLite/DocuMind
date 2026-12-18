@@ -9,10 +9,12 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 from pydantic import Field as Limit
 
+from .extract.invoice.sections import SCHEDULE_AMOUNT
 from .extract.invoice.totals import LABELS, PAGE_SUBTOTAL, parse_amount
 from .extract.statement.account import REQUIRED as STATEMENT_FIELDS
-from .schemas import Check, Field, ScanResult
+from .schemas import Check, Coverage, Field, ScanResult
 from .validate.common import ManualValue
+from .validate.coverage import coverage
 from .validate.invoice import REQUIRED, validate_invoice
 from .validate.statement import validate_statement
 
@@ -37,15 +39,28 @@ class Review(BaseModel):
     checks: tuple[Check, ...]
     review_reasons: tuple[str, ...]
     corrections: list[Correction]
+    coverage: Coverage | None = None
 
 
-_MONEY = {*LABELS, "unit_price", "amount", "opening_balance", "closing_balance", "balance"}
+_MONEY = {
+    *LABELS,
+    "handling",
+    "storage",
+    "transfer",
+    "freight",
+    "fuel",
+    "unit_price",
+    "amount",
+    "opening_balance",
+    "closing_balance",
+    "balance",
+}
 _QUANTITY = re.compile(r"-?[0-9]{1,12}(?:\.[0-9]{1,6})?")
 Row = dict[str, Field | ManualValue | None]
 
 
 def _manual(key: str, value: str, currency: str | None) -> ManualValue:
-    if key in _MONEY or PAGE_SUBTOTAL.fullmatch(key):
+    if key in _MONEY or PAGE_SUBTOTAL.fullmatch(key) or SCHEDULE_AMOUNT.fullmatch(key):
         amount, code = parse_amount(value, currency)
         if amount is None or (code and code != currency):
             raise ValueError("Enter a decimal amount in the document currency.")
@@ -111,7 +126,8 @@ def review_document(result: ScanResult, edits: list[Edit]) -> Review:
         if statement:
             row.setdefault("posting_date", None)
             row.setdefault("balance", None)
-        row.setdefault("description", None)
+        if statement or not row.keys() & {"freight", "handling", "line_number"}:
+            row.setdefault("description", None)
         row.setdefault("amount", None)
     currency = _value(fields.get("currency"))
     seen = set()
@@ -158,7 +174,9 @@ def review_document(result: ScanResult, edits: list[Edit]) -> Review:
                 continue
             if key == "quantity" and not _QUANTITY.fullmatch(str(cell.value)):
                 raise ValueError("Invalid quantity.")
-            if (key in _MONEY or PAGE_SUBTOTAL.fullmatch(key)) and (
+            if (
+                key in _MONEY or PAGE_SUBTOTAL.fullmatch(key) or SCHEDULE_AMOUNT.fullmatch(key)
+            ) and (
                 not isinstance(cell.value, Decimal)
                 or not re.fullmatch(r"-?[0-9]{1,24}(?:\.[0-9]{1,3})?", str(cell.value))
             ):
@@ -166,12 +184,15 @@ def review_document(result: ScanResult, edits: list[Edit]) -> Review:
     if statement:
         checks, reasons = validate_statement(fields, tuple(items), result.warnings)
     else:
-        checks, reasons = validate_invoice(fields, tuple(items))
+        checks, reasons = validate_invoice(fields, tuple(items), result.tables)
     return Review(
         fields=_values(fields),
         line_items=[] if statement else [_values(row) for row in items],
         transactions=[_values(row) for row in items] if statement else [],
         checks=checks,
+        coverage=None
+        if statement
+        else coverage(items, result.tables, checks, result.warnings, fields),
         review_reasons=reasons,
         corrections=corrections,
     )

@@ -9,15 +9,32 @@ each observed value to the original text, page and bounding box.
 
 **Python 3.11+** · **Apache-2.0** · **Developer preview** · **No API key required**
 
-## Extract your first invoice
+## Choose an installation
 
-In a virtual environment, install the SDK and CLI, then download a two-line
-[synthetic invoice](https://github.com/amyLite/DocuMind/blob/main/tests/fixtures/synthetic/binding.pdf).
-The sample commands use a macOS or Linux shell. You can also save the linked
-files manually and run the Python examples in the same directory.
+For selectable PDFs, install the SDK and CLI in a Python 3.11+ virtual
+environment. No repository checkout is required.
 
 ```sh
-python -m pip install documind-extract==0.1.0a2
+python -m pip install documind-extract==0.1.0a3
+```
+
+For image-only documents, choose the [OCR extra](https://github.com/amyLite/DocuMind#check-which-pages-used-ocr)
+and enable RapidOCR in your scan. The optional Qwen installer is for local
+model experiments. Extraction and financial checks run without a language model.
+
+**New in 0.1.0a3** — Inspect original invoice tables, follow cross-page
+references and see which rows received an individual check. The
+[release notes](https://github.com/amyLite/DocuMind/blob/main/docs/release.md)
+also cover the review app and upgrade steps.
+
+## Extract your first invoice
+
+Download the two-line
+[synthetic invoice](https://github.com/amyLite/DocuMind/blob/main/tests/fixtures/synthetic/binding.pdf).
+Run the Python examples from the folder containing the samples. On Windows,
+use `curl.exe` in PowerShell or save the linked files from your browser.
+
+```sh
 curl -fL https://raw.githubusercontent.com/amyLite/DocuMind/main/tests/fixtures/synthetic/binding.pdf -o binding.pdf
 ```
 
@@ -47,6 +64,35 @@ GBP 36.00 on page 1
 The example uses a known layout. For other documents, check for missing
 fields and unresolved values before using them. A scanner accepts a path or
 file bytes. You can reuse it across documents.
+
+## Inspect tables and validation coverage
+
+Use the same sample to compare the printed columns with the checks DocuMind
+could perform. Each table cell retains its original text and source location.
+
+```python
+from documind_extract import DocumentScanner
+
+scan = DocumentScanner().scan("binding.pdf")
+for table in scan.tables:
+    print(table.page, table.role, [h.raw for h in table.headers])
+
+if scan.coverage:
+    print(scan.coverage.checked_rows, "of", scan.coverage.charge_rows)
+    print(*scan.coverage.gaps, sep="\n")
+```
+
+```text
+1 charges ['Description', 'Amount']
+0 of 2
+Some rows have no individual arithmetic or contract check.
+```
+
+The two amounts add up to the subtotal. The document gives no quantities
+or unit prices, so neither price can be recalculated independently. A row
+counts as checked when at least one row-level check passes or fails.
+This count cannot tell you whether the scanner found every row or understood
+every contract clause.
 
 ## Find a mismatch and review a correction
 
@@ -114,7 +160,7 @@ Install the optional RapidOCR runtime and its bundled models. The first
 installation and sample download need internet access. Scanning runs locally.
 
 ```sh
-python -m pip install 'documind-extract[ocr]==0.1.0a2'
+python -m pip install 'documind-extract[ocr]==0.1.0a3'
 curl -fL https://raw.githubusercontent.com/amyLite/DocuMind/main/tests/fixtures/synthetic/rotated.png -o rotated.png
 ```
 
@@ -169,8 +215,44 @@ Path("result.json").write_text(result.model_dump_json(indent=2), encoding="utf-8
 | `fields` | Read normalized values such as `invoice_id`, `total` or `closing_balance`. A missing field or unresolved value can be `None`. |
 | `raw`, `page`, `bbox` | Locate the printed text. Pages start at 1. Boxes use normalized left, top, right and bottom coordinates from the upper left. |
 | `line_items`, `transactions` | Iterate invoice charges or signed bank transactions. Amounts use Python `Decimal` and serialize as decimal strings. |
+| `tables`, `links` | Inspect original invoice cells and matching identifiers. Link indices for the table, row and column start at zero. |
+| `coverage` | Inspect unchecked charge rows, unresolved checks and gaps. Statements use `checks` and have no invoice coverage. |
 | `checks` | Inspect `pass`, `fail` or `unknown`. Missing evidence can prevent a calculation. |
 | `review_reasons` | Find missing values, conflicting candidates and failed checks. Every completed scan in this preview has status `review`. |
+
+## Architecture and privacy
+
+[![DocuMind scans native or OCR text, extracts invoice tables or statement transactions, checks amounts and returns evidence for human review](https://raw.githubusercontent.com/amyLite/DocuMind/main/docs/architecture.png)](https://github.com/amyLite/DocuMind#architecture)
+
+DocuMind keeps document processing on your machine. The scanner uses
+decimal arithmetic and supported rules for invoice totals, payments and
+statement balances. It never sends files to a hosted model. Each completed
+scan requires review, even when all available checks pass.
+
+## Optional one-command setup with Qwen
+
+With [uv](https://docs.astral.sh/uv/getting-started/installation/) and
+Python 3.11+, run the following command without cloning GitHub.
+
+```sh
+uvx --from documind-extract==0.1.0a3 documind-install
+```
+
+Setup installs DocuMind and the runtime in `.documind/venv` under your home
+directory. It downloads the [1.12 GB Qwen2.5-1.5B-Instruct Q4_K_M model](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf),
+verifies its size and SHA-256 digest, and tests local inference. Retry with
+the same command to reuse verified weights. Use `--venv PATH` for a custom
+destination. This environment is separate from a standard pip install.
+
+| Platform | Runtime | Verify the default installation |
+|---|---|---|
+| Windows x64, PowerShell | CPU | `& "$HOME\.documind\venv\Scripts\documind.exe" --version` |
+| Linux x64 or ARM64 | CPU | `~/.documind/venv/bin/documind --version` |
+| Apple Silicon macOS | Metal | `~/.documind/venv/bin/documind --version` |
+
+**Qwen is experimental.** Scans do not call it. This installer does not
+include OCR or the web app. To read scanned documents, use the OCR extra
+and pass `ocr="rapidocr"` as shown above.
 
 ## Review in a browser
 

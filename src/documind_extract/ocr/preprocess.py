@@ -3,7 +3,7 @@
 import math
 from dataclasses import dataclass
 
-from PIL import Image
+from PIL import Image, ImageOps
 
 from ..schemas import Coordinates
 from .base import OcrEngine
@@ -82,9 +82,21 @@ def rotate(image: Image.Image, angle: float) -> Image.Image:
     return image.rotate(angle, expand=True, resample=Image.Resampling.BICUBIC, fillcolor="white")
 
 
+def enhance_faint(image: Image.Image) -> Image.Image:
+    """Restore faint monochrome print without thresholding signs or smoothing digits."""
+    gray = image.convert("L")
+    low, high = gray.getextrema()
+    if isinstance(low, tuple) or isinstance(high, tuple):
+        return image
+    if low >= 150 and 5 <= high - low < 75:
+        return ImageOps.autocontrast(gray).convert("RGB")
+    return image
+
+
 def prepare(
     image: Image.Image, engine: OcrEngine, rotation: int | None
 ) -> tuple[Image.Image, Transform]:
+    image = enhance_faint(image)
     if rotation is None:
         detect = getattr(engine, "orientation", None)
         rotation = detect(image) if detect else 0

@@ -8,7 +8,10 @@ from decimal import Decimal
 from ...ingest.geometry import Token, span_for
 from ...ocr.page import SearchPage
 from ...schemas import Field, Span
-from .totals import LABELS, parse_amount
+from .cargo import GROUPED
+from .details import Part
+from .labels import ALIASES
+from .totals import LABELS, NUMBER, parse_amount
 
 Item = dict[str, Field | None]
 Cells = dict[str, list[Span]]
@@ -18,6 +21,9 @@ _HEADINGS = {
         "description",
         "item description",
         "fee description",
+        "charge description",
+        "service description",
+        "charge details",
         "product",
         "item",
         "service",
@@ -35,6 +41,9 @@ _HEADINGS = {
         "amount",
         "total",
         "line total",
+        "charges",
+        "extended amount",
+        "charge amount",
         "line amount",
         "gross",
         "gross amount",
@@ -49,14 +58,30 @@ _HEADINGS = {
     "unit": ("unit", "uom"),
 }
 _NAMES = {alias: key for key, aliases in _HEADINGS.items() for alias in aliases}
+_SUMMARY_PHRASES = "|".join(re.escape(label) for phrases in ALIASES.values() for label in phrases)
 _STOP = re.compile(
+    rf"^(?:{_SUMMARY_PHRASES})(?: *:| +(?:[A-Z]{{3}} *)?[-+−($€£0-9])|"
     rf"^(?:{'|'.join(LABELS.values())})(?:$| *:| +(?:[A-Z]{{3}} *)?[-+−($€£0-9])"
     r"|^(?:terms|notes?|thank you|(?:payment|bank|remittance|order) details)\b"
     r"|^(?:page +[0-9]+ +(?:sub ?)?total|cumulative +sub ?total|sub ?total, +pages?)\b",
     re.I,
 )
-_PAGE_MARKER = re.compile(r"^(?:page [0-9]+|carried forward|brought forward)\b", re.I)
-_MONEY = {"unit_price", "amount", "discount", "tax", "fees", "net_amount"}
+_PAGE_MARKER = re.compile(
+    r"^(?:page [0-9]+|continued (?:on|from) page|(?:balance )?(?:carried|brought) forward)\b", re.I
+)
+_MONEY = {
+    "handling",
+    "transfer",
+    "storage",
+    "freight",
+    "fuel",
+    "unit_price",
+    "amount",
+    "discount",
+    "tax",
+    "fees",
+    "net_amount",
+}
 
 
 @dataclass(frozen=True)
@@ -68,6 +93,9 @@ class Column:
     @property
     def center(self) -> float:
         return (self.left + self.right) / 2
+
+
+_DESCRIPTION = re.compile(r"\b(?:description|product|item|service|particulars|details)\b", re.I)
 
 
 def _columns(row: list[Token]) -> list[Column]:
@@ -130,7 +158,7 @@ def _cells(row: list[Token], columns: list[Column]) -> Cells:
     return cells
 
 
-def _field(key: str, spans: list[Span], currency: str | None) -> Field:
+def _field(key: str, spans: list[Span], currency: str | None, *, kilograms: bool = False) -> Field:
     first = spans[0]
     extra = tuple(s for s in spans[1:] if s.source == first.source or s.page != first.page)
     alternatives = tuple(
@@ -151,8 +179,47 @@ def _field(key: str, spans: list[Span], currency: str | None) -> Field:
         )
     text: str | None = raw
     if key == "quantity":
+        if kilograms and re.fullmatch(GROUPED, raw):
+            raw = raw.replace(",", "")
         text = str(Decimal(raw)) if re.fullmatch(r"-?[0-9]{1,12}(?:\.[0-9]{1,6})?", raw) else None
     return Field(**evidence, value=None if alternatives else text)
+
+
+_UNIT_LINE = re.compile(
+    rf"((?:[A-Z]{{3}} +)?{NUMBER}) +per unit +[x×] +([0-9]{{1,12}}(?:\.[0-9]{{1,6}})?)", re.I
+)
+
+
+def _stacked(block: list[list[Token]]) -> Cells | None:
+    """Require a short, aligned description / unit formula / amount block."""
+    if len(block) != 3 or any(
+        row[0].y - prev[0].y > 3 * prev[0].height
+        for prev, row in zip(block, block[1:], strict=False)
+    ):
+        return None
+    title, formula, total = block
+    if (
+        abs(title[0].box[0] - formula[0].box[0]) > 0.035
+        or len({t.span.source for row in block for t in row}) > 1
+    ):
+        return None
+    name = span_for(title)
+    price = Part(formula)
+    match = _UNIT_LINE.fullmatch(price.text)
+    amount = span_for(total)
+    if (
+        not match
+        or _STOP.match(name.raw)
+        or not re.search("[a-z]", name.raw, re.I)
+        or parse_amount(amount.raw)[0] is None
+    ):
+        return None
+    return {
+        "description": [name],
+        "quantity": [price.span(*match.span(2))],
+        "unit_price": [price.span(*match.span(1))],
+        "amount": [amount],
+    }
 
 
 class InvoiceTable:
@@ -169,17 +236,29 @@ class InvoiceTable:
         previous_y: float | None = None
         # A new heading supersedes the previous page's geometry. Text above
         # it belongs to the repeated page header, even if it contains numbers.
-        if self.columns and any(_columns(row) for row in layout):
+        prior = self.records[-1] if self.columns and self.records else None
+        headings = {}
+        texts = [" ".join(t.span.raw for t in row) for row in layout]
+        for index, (row, text) in enumerate(zip(layout, texts, strict=True)):
+            if not _DESCRIPTION.search(text) or re.search(
+                r"\b(?:deduct|including|reduce|covers)\b", text, re.I
+            ):
+                continue
+            cols = _columns(row)
+            if page.method == "mixed" and not cols:
+                cols = _columns([t for t in row if t.span.source == "native"]) or _columns(
+                    [t for t in row if t.span.source == "ocr"]
+                )
+            if cols:
+                headings[index] = cols
+        if self.columns and headings:
             self.columns = []
         continuing = bool(self.columns)
         for index, row in enumerate(layout):
-            text = " ".join(t.span.raw for t in row)
-            columns = _columns(row)
-            if page.method == "mixed" and not columns:
-                # A searchable scan may repeat the whole heading in both layers.
-                columns = _columns([t for t in row if t.span.source == "native"]) or _columns(
-                    [t for t in row if t.span.source == "ocr"]
-                )
+            if index in consumed:
+                continue
+            text = texts[index]
+            columns = headings.get(index)
             if columns:
                 consumed.add(index)
                 self.columns = columns
@@ -190,6 +269,22 @@ class InvoiceTable:
                         self.currencies.append(t.span.model_copy(update={"raw": match[1]}))
                 continue
             if not self.columns:
+                if index + 2 < len(layout) and "per unit" in texts[index + 1].lower():
+                    if record := _stacked(layout[index : index + 3]):
+                        self.records.append(record)
+                        consumed.update(range(index, index + 3))
+                continue
+            near = previous_y is not None and row[0].y - previous_y < 1.55 * row[0].height
+            # A wrapped fee description can otherwise look like a blank summary adjustment.
+            if (
+                near
+                and text.casefold() == "fee"
+                and self.records[-1].get("description")
+                and abs(row[0].box[0] - self.records[-1]["description"][0].bbox[0]) < 0.035
+            ):
+                self.records[-1]["description"].append(span_for(row))
+                consumed.add(index)
+                previous_y = row[0].y
                 continue
             if _STOP.match(text) or (
                 page.method == "mixed"
@@ -206,7 +301,21 @@ class InvoiceTable:
             if continuing and not any(re.search(r"\d", s.raw) for s in cells.get("amount", [])):
                 continue
             continuing = False
-            near = previous_y is not None and row[0].y - previous_y < 1.55 * row[0].height
+            if (
+                prior
+                and prior.get("description")
+                and not prior.get("amount")
+                and "amount" in cells
+                and "description" not in cells
+                and set(cells) <= prior.keys()
+                and all(not prior[k] for k in cells)
+                and parse_amount(cells["amount"][0].raw)[0] is not None
+            ):
+                prior.update(cells)
+                prior = None
+                consumed.add(index)
+                continue
+            prior = None
             if previous_y is not None and row[0].y - previous_y > 0.14:
                 self.columns = []
                 continue
@@ -214,7 +323,7 @@ class InvoiceTable:
                 continue
             consumed.add(index)
             previous_y = row[0].y
-            if near and "description" in cells:
+            if near and ("description" in cells or "amount" in cells):
                 previous = self.records[-1]
                 populated = {key for key, spans in previous.items() if spans}
                 if set(cells) == {"description"} or populated == {"description"}:
@@ -229,7 +338,9 @@ class InvoiceTable:
         result = []
         for cells in self.records:
             item: Item = {}
+            units = cells.get("unit", [])
+            kg = len(units) == 1 and units[0].raw.upper() == "KG" and "air_waybill" in cells
             for key, spans in cells.items():
-                item[key] = _field(key, spans, currency) if spans else None
+                item[key] = _field(key, spans, currency, kilograms=kg) if spans else None
             result.append(item)
         return tuple(result)

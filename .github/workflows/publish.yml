@@ -61,14 +61,34 @@ jobs:
           (cd dist/pypi && sha256sum -c SHA256SUMS && cat SHA256SUMS)
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          name: documind-setup
+          path: dist/pypi/documind-setup.pyz
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
           name: python-distributions
           path: |
             dist/pypi/*.whl
             dist/pypi/*.tar.gz
           if-no-files-found: error
 
-  publish:
+  verify-setup:
     needs: build
+    strategy:
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: documind-setup
+      - run: python documind-setup.pyz --venv smoke
+
+  publish:
+    needs: [build, verify-setup]
     if: inputs.publish && github.repository == 'amyLite/DocuMind' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment:

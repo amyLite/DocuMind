@@ -860,3 +860,59 @@ form {
     padding: 0 16px;
   }
 }
+
+.inspector nav {
+  gap: clamp(9px, 3vw, 20px);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.inspector nav button {
+  white-space: nowrap;
+}
+.coverage {
+  color: var(--muted);
+  font-size: 12px;
+  padding: 0 20px 4px;
+  line-height: 1.45;
+}
+.coverage.partial {
+  color: #914d04;
+}
+.table-scroll {
+  overflow: auto;
+  max-height: 42vh;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.table-scroll table {
+  width: 100%;
+  font-size: 12px;
+  border-spacing: 0;
+  font-variant-numeric: tabular-nums;
+}
+.table-scroll th {
+  position: sticky;
+  top: 0;
+  background: #edf3f5;
+  text-align: left;
+}
+.table-scroll td {
+  border-top: 1px solid var(--line);
+}
+.table-scroll button {
+  font-size: inherit;
+  padding: 8px;
+  white-space: nowrap;
+  max-width: 28ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+}
+.table-scroll button[aria-pressed='true'] {
+  background: var(--mint);
+}
+.table-scroll .reference {
+  color: var(--accent);
+  padding-top: 0;
+  font-size: 11px;
+}

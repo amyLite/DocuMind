@@ -9,12 +9,28 @@ optional offline OCR. No API key is required.
 
 ## Architecture
 
-The Python SDK, CLI and local review app use the same scanner. It inspects
-each page, combines native text and OCR results, and checks the extracted
-amounts against the document. The diagram shows the planned architecture.
-The current preview sends every scan to human review.
+The SDK, CLI and local web app share one scanner. Every result includes
+the evidence behind the extracted values and goes to human review.
+[Open the full-size diagram](docs/workflow.svg) or [follow a scan step by step](#application-workflow).
 
-[![DocuMind architecture showing page inspection, native text and OCR, financial checks and review](docs/architecture.png)](docs/architecture.png)
+[![DocuMind reads native PDF text or runs offline OCR, extracts invoice tables or bank transactions, checks amounts and returns evidence for review. Optional Qwen setup runs separately.](docs/architecture.png)](docs/workflow.svg)
+
+## Choose an installation
+
+Use Python 3.11+ with virtual environment support. **No Git clone is needed**
+for the SDK, CLI or model installer. [The browser app](#local-review-app)
+runs from a checkout and requires a separate build.
+
+| What you need | Install command |
+|---|---|
+| Selectable PDF text, tables and financial checks | `python -m pip install documind-extract==0.1.0a3` |
+| All of the above plus local OCR for images and scanned PDFs | `python -m pip install "documind-extract[ocr]==0.1.0a3"` |
+| SDK, CLI and optional Qwen runtime for experiments | `uvx --from documind-extract==0.1.0a3 documind-install` |
+
+Use a virtual environment for either pip command. Choose OCR if you need to
+read scanned pages. **Qwen does not run during document extraction or validation.**
+The [model installer](#install-documind-with-a-local-model) sets up a separate
+environment and does not include OCR.
 
 ## Quick start
 
@@ -22,7 +38,7 @@ Use Python 3.11+ in a virtual environment. Install the developer preview and
 download a [synthetic invoice](tests/fixtures/synthetic/binding.pdf) with two charges.
 
 ```sh
-python -m pip install documind-extract==0.1.0a2
+python -m pip install documind-extract==0.1.0a3
 curl -fL https://raw.githubusercontent.com/amyLite/DocuMind/main/tests/fixtures/synthetic/binding.pdf -o binding.pdf
 documind scan binding.pdf --type invoice
 ```
@@ -58,62 +74,92 @@ values. Every completed scan in this preview requires human review.
 | [Review a mismatch](#review-a-mismatch) | Compare a printed total with the calculation and export reviewed JSON or CSV. |
 | [Run a benchmark](#release-benchmark) | Reproduce synthetic accuracy and latency measurements. |
 
-## Application workflow
+## Table discovery and verification
 
-This diagram shows the **planned end-to-end application**. The preview returns JSON
-with `status: review` for both document types. Automatic acceptance is planned
-for a later release.
+Version 0.1.0a3 adds invoice tables, cross-page links and validation coverage
+to the SDK and CLI. A table retains its printed headings, rows and empty cells.
+A matching identifier can connect a charge to a separate reference table.
+See the [layout tests and limitations](docs/phase-2.md#table-discovery-and-verification).
 
-```mermaid
-flowchart TD
-    Web["Upload a PDF or image<br/>in the local web app"] --> Input
-    SDK["Pass a file or bytes<br/>to the Python SDK"] --> Input
-    Input["Check file type, size<br/>and page count"] --> Page{"Inspect each page"}
+The **Tables** tab shows original column names and readings, including
+reference tables that are separate from billable items. Select a cell to see
+its location. A linked ID can take you to the corresponding reference page.
+The **Checks** tab explains the calculations and reports gaps in coverage.
+A row counts as individually checked when at least one row-level calculation
+could run. This does not certify every contractual condition.
 
-    Page -->|Selectable text| Native["Extract native text<br/>and coordinates"]
-    Page -->|Mixed content| Mixed["Keep native text and<br/>locate image regions"]
-    Page -->|Image only| Image["Prepare the full page"]
-    Mixed --> OCR["Rotate and deskew as needed<br/>then run local OCR"]
-    Image --> OCR
-    Native --> Merge["Merge page text<br/>and source locations"]
-    Mixed --> Merge
-    OCR --> Merge
+```python
+from documind_extract import DocumentScanner
 
-    Merge --> Layout["Identify document type<br/>and layout"]
-    Layout -->|Invoice| Invoice["Extract invoice fields,<br/>line items, tax and totals"]
-    Layout -->|Bank statement| Bank["Extract transactions<br/>and balances"]
-    Invoice --> Validate["Reconcile amounts and flag<br/>missing or conflicting values"]
-    Bank --> Validate
-    Validate -->|Uncertain reading| Retry["Retry the affected region<br/>with OCR once"]
-    Retry --> Recheck["Compare evidence and<br/>rerun financial checks"]
-    Retry -.->|If still unclear| Vision["Optional future step<br/>Local vision model"]
-    Vision -.-> Recheck
-    Validate -->|No retry needed| Decide
-    Recheck --> Decide{"Meets automatic<br/>acceptance criteria?"}
+scan = DocumentScanner().scan("binding.pdf")
+for table in scan.tables:
+    print(table.page, table.role, [header.raw for header in table.headers])
+    for row in table.rows:
+        print([cell.raw if cell else None for cell in row])
 
-    Decide -->|Yes| Accepted["Structured JSON<br/>status: accepted"]
-    Decide -->|No| Review["Structured JSON<br/>status: review"]
-    Review --> Human["Inspect highlighted sources<br/>and correct fields"]
-    Human --> Revalidate["Recalculate checks and<br/>record the edits"]
-    Revalidate --> Reviewed["Reviewed JSON<br/>with original values and edits"]
-    Accepted --> Export["Export JSON with evidence<br/>or CSV rows"]
-    Reviewed --> Export
-
-    classDef accepted fill:#dcfce7,stroke:#15803d,color:#14532d
-    classDef review fill:#fff4d6,stroke:#b7791f,color:#713f12
-    classDef optional fill:#f1f5f9,stroke:#64748b,color:#334155,stroke-dasharray:5 4
-    class Accepted accepted
-    class Review,Human,Revalidate,Reviewed review
-    class Vision optional
+if scan.coverage:
+    print(scan.coverage.checked_rows, "of", scan.coverage.charge_rows)
+    print(*scan.coverage.gaps, sep="\n")
 ```
 
-[Open the full-size workflow diagram](docs/workflow.svg)
+Table discovery uses text positions and alignment. Only recognized financial
+roles and explicit, supported terms drive calculations. An unclear rule or
+conflicting reference requires review. The SDK runs locally without an LLM.
 
-Automatic acceptance requires a supported layout, unambiguous required fields,
-passing financial checks and confidence calibrated for that document type.
-Both outcomes return JSON with source evidence. The review screen preserves
-the original values alongside edits and marks exports as drafts by default.
-The optional local vision step depends on benchmark results.
+On the sample above, both charges contribute to the subtotal. Neither row
+prints a quantity or a unit price, so the result reports **0 of 2** rows
+individually checked. A passing subtotal alone cannot verify each price.
+
+## Application workflow
+
+1. **Read each page.** Use selectable PDF text when available. With OCR
+   enabled, process image-only pages or combine native text with a scanned
+   region. An image that needs OCR raises `EngineUnavailableError` when no
+   engine is configured.
+2. **Find the evidence.** Locate invoice fields, row amounts and reference
+   tables, or read statement transactions in order. Each observation retains
+   its page and position. Document types can also be specified explicitly.
+3. **Check the amounts.** Compare line calculations, totals, payments and
+   supported billing rules, or reconcile statement balances. On invoices,
+   the scanner can retry up to two uncertain OCR amounts using cropped
+   images. Conflicting readings remain available for review.
+4. **Inspect the result.** The SDK and CLI return JSON-compatible data with
+   `status="review"`. Check failures, unknown outcomes and invoice coverage
+   gaps. A passing calculation can still use the wrong printed quantity.
+5. **Review and export.** Use [the browser](#review-a-mismatch) or
+   `review_document` to record corrections and rerun checks. The browser
+   exports JSON with the original evidence or CSV rows for a spreadsheet.
+
+## Install DocuMind with a local model
+
+For local model experiments, install [uv](https://docs.astral.sh/uv/getting-started/installation/)
+and run this command in PowerShell or a macOS or Linux terminal.
+
+```sh
+uvx --from documind-extract==0.1.0a3 documind-install
+```
+
+Setup installs the SDK, CLI and [llama-cpp-python](https://github.com/abetlen/llama-cpp-python)
+in `.documind/venv` under your home directory. It downloads the
+[1.12 GB Qwen2.5-1.5B-Instruct Q4_K_M file](https://huggingface.co/Qwen/Qwen2.5-1.5B-Instruct-GGUF/blob/91cad51170dc346986eccefdc2dd33a9da36ead9/qwen2.5-1.5b-instruct-q4_k_m.gguf),
+checks its size and SHA-256 digest, and runs a short local inference test.
+Rerun the command to retry a failed install. Verified weights are reused.
+Pass `--venv PATH` to choose a destination.
+
+| Platform | Runtime | Verify the installation |
+|---|---|---|
+| Windows x64, PowerShell | CPU | `& "$HOME\.documind\venv\Scripts\documind.exe" --version` |
+| Linux x64 or ARM64 | CPU | `~/.documind/venv/bin/documind --version` |
+| Apple Silicon macOS | Metal | `~/.documind/venv/bin/documind --version` |
+
+Intel Macs and native Windows ARM64 are outside this installer's supported
+targets. The lightweight pip install has separate platform requirements.
+
+If you already have the [standalone installer](docs/release.md), run
+`py -3 documind-setup.pyz` on Windows or `python3 documind-setup.pyz` on
+Linux or macOS. It includes the SDK wheel and still needs internet access
+for dependencies and weights. From a developer checkout, `python3 install.py`
+sets up an editable installation in the project's `.venv`.
 
 ## See a mismatch in the review app
 
@@ -321,9 +367,9 @@ from [PyPI](https://pypi.org/project/documind-extract/) with the core SDK or
 the optional OCR runtime.
 
 ```sh
-python -m pip install documind-extract==0.1.0a2
+python -m pip install documind-extract==0.1.0a3
 # Optional local OCR
-python -m pip install 'documind-extract[ocr]==0.1.0a2'
+python -m pip install 'documind-extract[ocr]==0.1.0a3'
 ```
 
 For development from a checkout, use `python -m pip install -e .` or
@@ -608,7 +654,7 @@ value. An empty cell is null. An empty `line_items` means no rows were detected.
 
 ### How DocuMind processes a page
 
-The scanner verifies model files against [the SHA-256 manifest](models/manifest.json)
+The scanner verifies OCR assets against [the SHA-256 manifest](models/manifest.json)
 before use. Scanning works offline without a server or API key.
 
 | Page method | What the scanner did |
@@ -618,8 +664,8 @@ before use. Scanning works offline without a server or API key.
 | `mixed` | Combined native text with OCR of the region containing large images, each covering at least 15% of the page. |
 
 Highlights map back to the input page after rotation and deskew.
-An uncertain or inconsistent OCR gross total gets at most one padded retry
-at 400 dpi for PDFs or 2× for images. A disagreement keeps the original and
+An uncertain invoice amount can receive one padded OCR retry at 400 dpi
+for PDFs or 2× for images, with up to two retries per document. A disagreement keeps the original and
 adds the alternate reading for review. Look for `ocr_total_retry` in `checks`
 and `retry` in `timings_ms`. Raw OCR scores do not set field confidence.
 
@@ -644,6 +690,12 @@ The paid PDF example reports a gross total of AED 1,050.00 on page 2.
 The AED 200.00 payment and AED 850.00 balance are separate fields.
 
 ## Reading a result
+
+- `tables` stores invoice headings and source cells. `links` uses zero-based
+  table, row and column indices. Printed page numbers start at one.
+- `coverage` reports invoice rows with at least one conclusive check, unresolved
+  checks, unclassified tables and gaps. An undetected table can still be missing.
+  Statements return `coverage=None` and report balance checks in `checks`.
 
 Schema `1.0` defaults to `review` with reason `uncalibrated_policy`. Even passing
 arithmetic checks require review. Accuracy and confidence have yet to be calibrated.
@@ -779,6 +831,13 @@ RapidOCR is the suggested starting point for local use. Paddle read one more
 field in this run and took longer. Tesseract rejected one invoice, which
 remains in the denominator. Timing varies by machine. Model binaries and
 generated reports stay out of Git.
+
+## Test unfamiliar invoice layouts
+
+From a checkout with the development dependencies installed, run
+`python -m benchmarks.layouts`. Inspect `benchmarks/reports/layouts.json`
+for table contents, charge rows, links and expected findings on synthetic
+examples. These development cases do not measure accuracy on new suppliers.
 
 ## Digital PDF benchmark
 

@@ -72,6 +72,19 @@ def test_no_document_or_error_reflection(client):
     assert bad.status_code == 422 and "sensitive" not in bad.text
 
 
+def test_incompatible_worker_result_is_private_and_actionable(client, monkeypatch):
+    class OlderResult:
+        @staticmethod
+        def model_validate_json(output):
+            return ScanResult.model_validate_json(b'{"new_field":"sensitive text"}')
+
+    monkeypatch.setattr(workers, "ScanResult", OlderResult)
+    response = send(client, client.get("/demo/paid").content)
+    assert response.status_code == 503
+    assert "Restart" in response.json()["detail"]
+    assert "sensitive text" not in response.text
+
+
 def test_limits(client, monkeypatch):
     monkeypatch.setattr(main, "MAX_REVIEW", 100)
     assert client.post("/v1/validate", json={"a": "0" * 110}).status_code == 413
@@ -178,3 +191,43 @@ def test_statement_review(client, mode):
     assert "closing_balance_mismatch" in reviewed["review_reasons"]
     assert not reviewed["line_items"]
     assert send(client, source, document_type="invoice").status_code == 422
+
+
+def test_approximate_label_sdk_cli_http_parity(client, tmp_path, capsys):
+    import json
+
+    from documind_extract.cli import main as cli
+
+    stream = BytesIO()
+    pdf = Canvas(stream)
+    for i, text in enumerate(["Invoice", "Currency: AED", "Tax 0.00", "Invoice totai 40.00"]):
+        pdf.drawString(35, 720 - i * 25, text)
+    pdf.save()
+    data = stream.getvalue()
+    path = tmp_path / "test.pdf"
+    path.write_bytes(data)
+    assert cli(["scan", str(path)]) == 0
+    command = json.loads(capsys.readouterr().out)
+    sdk = DocumentScanner().scan(data).model_dump(mode="json")
+    http = send(client, data).json()
+    assert "approximate_total_label" in sdk["warnings"]
+    for result in (command, sdk, http):
+        result.pop("timings_ms")
+    assert http == sdk == command
+
+
+def test_consolidated_coverage_recalculated_from_evidence(client):
+    from benchmarks.layout_samples import consolidated
+    from benchmarks.layouts import FINDINGS
+
+    scan = send(client, consolidated()).json()
+    assert scan["coverage"]["checked_rows"] == 8
+    assert len(scan["tables"]) == 6
+    assert {c["id"] for c in scan["checks"] if c["outcome"] == "fail"} == set(FINDINGS)
+    scan["checks"] = []
+    scan["coverage"]["checked_rows"] = 0
+    response = client.post("/v1/validate", json={"result": scan, "edits": []})
+    assert response.status_code == 200
+    result = response.json()
+    assert result["coverage"]["checked_rows"] == 8
+    assert {c["id"] for c in result["checks"] if c["outcome"] == "fail"} == set(FINDINGS)

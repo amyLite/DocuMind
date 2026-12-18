@@ -23,6 +23,7 @@ import {
   type Scan,
   type Span,
 } from './data'
+import { Tables } from './Tables'
 import { Preview } from './Preview'
 
 type Cell = { key: string; row?: number; original: Field | null; value: string | null }
@@ -58,8 +59,23 @@ const names: Record<string, string> = {
 }
 const cargoChecks: Record<string, string> = {
   amount: 'Line amount',
+  components: 'Component sum',
+  register_weight: 'Register weight',
+  lane_rate: 'Contract freight rate',
+  handling: 'Handling charge',
+  storage: 'Storage charge',
+  transfer: 'Transfer fee',
+  included_transfer: 'Transfer already included',
+  billable_limit: 'Billable hours',
+  credit_memo: 'Credit memo',
+  service_rate: 'Service rate',
+  bill_kg: 'Billed weight',
+  freight: 'Freight',
+  fuel: 'Fuel',
   chargeable_weight: 'Chargeable weight',
   po_rate: 'PO rate',
+  fuel_discount: 'Fuel discount',
+  billing_terms: 'Unverified billing terms',
   duplicate_documentation: 'Duplicate documentation',
   service_credit: 'Service credit',
   quantity: 'Billed weight',
@@ -69,21 +85,31 @@ function checkName(check: string, items: Scan['line_items']) {
   const match = /^item_(\d+)_(.+)$/.exec(check)
   if (match) {
     const row = items[Number(match[1]) - 1]
-    if (row?.air_waybill && cargoChecks[match[2]]) {
+    const origin = row?.air_waybill ?? row?.memo
+    if (origin && cargoChecks[match[2]]) {
       const line = row.line_number?.value ?? match[1]
-      return `Page ${row.air_waybill.page} · Line ${line} · ${cargoChecks[match[2]]}`
+      return `Page ${origin.page} · Line ${line} · ${cargoChecks[match[2]]}`
     }
   }
   return names[check] ?? label(check)
 }
-const checkTarget = (check: string, items: Scan['line_items']) => {
+const checkTarget = (check: string, items: Scan['line_items']): string => {
+  const retry = /^ocr_(.+)_retry$/.exec(check)
+  if (retry) {
+    const row = /^item_(\d+)_amount$/.exec(retry[1])
+    return row ? id('amount', Number(row[1]) - 1) : id(retry[1])
+  }
   if (check === 'closing_balance' || check === 'transaction_count') return id(check)
   const transaction = /^transaction_(\d+)_balance$/.exec(check)
   if (transaction) return id('balance', Number(transaction[1]) - 1)
+  if (check === 'advance_receipt') return id('amount_paid')
+  if (/^schedule_.+_amount$/.test(check)) return id(check)
   if (/^page_\d+_subtotal$/.test(check)) return id(check)
   const item = /^item_(\d+)_/.exec(check)
   if (item) {
     const index = Number(item[1]) - 1
+    const component = /^item_\d+_(handling|storage|transfer|freight|fuel|bill_kg)$/.exec(check)
+    if (component) return id(component[1], index)
     if (check.endsWith('_quantity')) return id('quantity', index)
     if (check.endsWith('_unit_price')) return id('unit_price', index)
     const net = check.endsWith('_amount') && 'net_amount' in (items[index] ?? {})
@@ -116,10 +142,12 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
     line_items: scan.line_items.map(values),
     transactions: scan.transactions.map(values),
     checks: scan.checks,
+    coverage: scan.coverage,
     review_reasons: scan.review_reasons,
     corrections: [],
     status: 'review',
   })
+  const [tableSpan, setTableSpan] = useState<Span>()
   const [tab, setTab] = useState('Fields')
   const [selected, setSelected] = useState('')
   const [candidate, setCandidate] = useState(-1)
@@ -143,10 +171,22 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
   const edits: Edit[] = review.corrections.map(({ field, row, value }) => ({ field, row, value }))
   const failures = review.checks.filter((c) => c.outcome === 'fail')
   const cells: Cell[] = []
+  const rowCells: Cell[][] = rows.map(() => [])
+  const failedTargets = new Set(failures.map((c) => target(c.id)))
+  const edited = new Set(edits.map((e) => id(e.field, e.row)))
+  const warnings = new Set(scan.warnings)
+  const uncertain = new Set(
+    [...scan.warnings, ...scan.review_reasons].flatMap((code) => {
+      const match = /^ocr_(.+)_(?:retry_\w+|unresolved)$/.exec(code)
+      return match ? [match[1]] : []
+    }),
+  )
   const add = (source: Scan['fields'], normalized: Review['fields'], row?: number) => {
     for (const [key, original] of Object.entries(source)) {
       if (!statement && row == null && !original && !required.includes(key)) continue
-      cells.push({ key, original, value: normalized[key], row })
+      const cell = { key, original, value: normalized[key], row }
+      cells.push(cell)
+      if (row != null) rowCells[row].push(cell)
     }
   }
   add(scan.fields, review.fields)
@@ -163,10 +203,21 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
       )
     : []
   const keyOf = (c: Cell) => id(c.key, c.row)
+  const byId = new Map(cells.map((c) => [keyOf(c), c]))
+  const advisory = (c: Cell) => {
+    const field = c.row == null ? c.key : `item_${c.row + 1}_${c.key}`
+    if (edited.has(keyOf(c))) return ''
+    if (warnings.has(`approximate_${field}_label`))
+      return 'The printed label is a close spelling match. Verify the highlighted amount.'
+    if (uncertain.has(field))
+      return 'OCR could not confirm this reading. Check the source or upload a clearer scan.'
+    return ''
+  }
   const problem = (c: Cell) => {
     if (noGross(c)) return ''
+    if (advisory(c) && !failedTargets.has(keyOf(c))) return 'Check'
     if (balanceGap && c.key === 'balance_due') return 'Check'
-    return failures.some((f) => target(f.id) === keyOf(c))
+    return failedTargets.has(keyOf(c))
       ? 'Mismatch'
       : c.value != null
         ? ''
@@ -180,7 +231,7 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
   const fields = cells
     .filter((c) => c.row == null && !summary.includes(c))
     .sort((a, b) => Number(!!problem(b)) - Number(!!problem(a)))
-  const active = cells.find((c) => keyOf(c) === selected)
+  const active = byId.get(selected)
   const evidence = active?.original
   const spans = useMemo<Span[]>(
     () =>
@@ -227,10 +278,23 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
     const key = keyOf(c)
     const open = selected === key
     const reason = problem(c)
-    const calculation = open
-      ? failures.find((failure) => failure.calculation && target(failure.id) === key)?.calculation
+    const failed = open
+      ? failures.find((failure) => failure.calculation && target(failure.id) === key)
+      : undefined
+    const calculation = failed?.calculation
+    const transfer = failed?.id.endsWith('_included_transfer')
+    const reference = transfer || failed?.id.endsWith('_duplicate_documentation')
+      ? calculation?.basis.match(/Already billed on page (\d+), line ([\w-]+)/)
       : null
-    const weight = c.key === 'quantity' && c.row != null && rows[c.row].air_waybill
+    const original = reference && c.row != null
+      ? cells.find((cell) => {
+          if (cell.row == null || cell.key !== (transfer ? 'transfer' : 'amount') || cell.original?.page !== Number(reference[1])) return false
+          const row = review.line_items[cell.row]
+          return (row.line_number || String(cell.row + 1)) === reference[2] &&
+            row.air_waybill?.replace(/[- ]/g, '') === review.line_items[c.row!].air_waybill?.replace(/[- ]/g, '')
+        })
+      : undefined
+    const weight = ['quantity', 'bill_kg'].includes(c.key) && c.row != null && rows[c.row].air_waybill
     const metric =
       c.key === 'transaction_count'
         ? 'count'
@@ -239,7 +303,7 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
           : c.key === 'unit_price'
             ? 'rate'
             : 'amount'
-    const changed = edits.some((e) => id(e.field, e.row) === key)
+    const changed = edited.has(key)
     const source = c.original
     const current = open ? spans[0] : undefined
     const protectedField = ['tax_included', 'discount_included', 'account_reference'].includes(
@@ -247,7 +311,7 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
     )
     const title =
       inSummary && c.row != null
-        ? (review.line_items[c.row].description ?? 'Item ' + (c.row + 1))
+        ? (review.line_items[c.row].description ?? review.line_items[c.row].line_number ?? 'Item ' + (c.row + 1))
         : inSummary || noGross(c)
           ? (summaryLabels[c.key] ?? label(c.key))
           : label(c.key)
@@ -304,6 +368,12 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
                 No source value found.{!protectedField && ' Enter it from the document.'}
               </div>
             )}
+            {advisory(c) && <div className="source">{advisory(c)}</div>}
+            {source?.value == null && !!source?.candidates.length && (
+              <div className="source">
+                Multiple readings found. Select a source below to compare before applying an edit.
+              </div>
+            )}
             {calculation && (
               <div className="calculation" role="group" aria-label="Mismatch calculation">
                 <div>
@@ -323,6 +393,11 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
                     {calculation.difference.startsWith('-') ? 'lower' : 'higher'}
                   </span>
                 </div>
+                {original && (
+                  <button type="button" onClick={() => select(original)}>
+                    View original charge on page {original.original?.page}
+                  </button>
+                )}
                 <button
                   type="button"
                   disabled={saving || input === calculation.expected}
@@ -396,9 +471,10 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
       </div>
     )
   }
+  const coverage = review.coverage
   const issue = failures[0]
   const first =
-    (issue && cells.find((c) => keyOf(c) === target(issue.id))) ||
+    (issue && byId.get(target(issue.id))) ||
     (balanceGap && cells.find((c) => c.key === 'balance_due' && c.row == null)) ||
     flagged[0]
   return (
@@ -463,7 +539,7 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
         </div>
       </div>
       <div className="split">
-        <Preview file={file} scan={scan} spans={spans} />
+        <Preview file={file} scan={scan} spans={tab === 'Tables' && tableSpan ? [tableSpan] : spans} />
         <section className="inspector" aria-label={'Review ' + kind}>
           <h2>
             Review {kind} <small>{edits.length ? edits.length + ' edited' : 'Draft'}</small>
@@ -487,6 +563,10 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
               </span>
               <span className="count">{flagged.length}</span>
             </button>
+          ) : coverage?.gaps.length ? (
+            <button className="notice" onClick={() => setTab('Checks')}>
+              <AlertTriangle />{coverage.gaps[0]}
+            </button>
           ) : statement && review.review_reasons.some((r) => r !== 'uncalibrated_policy') ? (
             <button className="notice" onClick={() => setTab('Checks')}>
               <AlertTriangle /> Check statement details before exporting.
@@ -500,8 +580,15 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
               Review before exporting.
             </div>
           )}
+          {coverage && (
+            <div className={coverage.gaps.length ? 'coverage partial' : 'coverage'}>
+              {coverage.charge_rows === 0 ? 'No charge rows extracted' :
+                `${coverage.checked_rows} of ${coverage.charge_rows} rows individually checked`}
+              {coverage.gaps.length > 0 && ' · Incomplete coverage'}
+            </div>
+          )}
           <nav>
-            {['Fields', rowTab, 'Checks'].map((name) => (
+            {['Fields', rowTab, 'Checks', ...(scan.tables?.length ? ['Tables'] : [])].map((name) => (
               <button
                 key={name}
                 disabled={saving}
@@ -554,16 +641,20 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
                     <h3>
                       {statement ? 'Transaction' : 'Item'} {i + 1}
                     </h3>
-                    {cells.filter((c) => c.row === i).map((c) => renderCell(c))}
+                    {rowCells[i].map((c) => renderCell(c))}
                   </section>
                 ))
               ))}
+            {tab === 'Tables' && (
+              <Tables scan={scan} highlight={setTableSpan} selected={tableSpan} />
+            )}
             {tab === 'Checks' && (
               <>
+                {coverage?.gaps.map((gap) => <p key={gap}>{gap}</p>)}
                 {[...review.checks]
                   .sort((a, b) => Number(b.outcome === 'fail') - Number(a.outcome === 'fail'))
                   .map((c) => {
-                    const link = cells.find((cell) => keyOf(cell) === target(c.id))
+                    const link = byId.get(target(c.id))
                     return (
                       <button
                         key={c.id}
@@ -583,6 +674,14 @@ export function Workspace({ file, scan, clear }: { file: File; scan: Scan; clear
                     )
                   })}
                 <h3>Review reasons</h3>
+                {scan.warnings.filter((w) => w.endsWith('_no_readable_text')).map((w) => (
+                  <p key={w}>OCR found no readable text in the scanned area on page {w.split('_')[1]}. Upload a clearer scan.</p>
+                ))}
+                {cells.filter((c) => advisory(c)).map((c) => (
+                  <button className="check unknown" key={keyOf(c)} onClick={() => select(c)}>
+                    <CircleHelp />{label(c.key)} · {advisory(c)}
+                  </button>
+                ))}
                 {review.review_reasons.map((r) => (
                   <p key={r}>
                     {r === 'uncalibrated_policy'

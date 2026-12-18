@@ -1,5 +1,31 @@
 # DocuMind Extract release notes
 
+## 0.1.0a3 · Invoice tables, coverage and local model setup
+
+- Inspect original invoice headers and rows in `ScanResult.tables`. Use
+  `links` for cross-page references and `coverage` to see what was checked.
+- Review evidence in the Tables tab and recheck corrected charges. The SDK
+  uses explicit billing terms where supported and retains uncertain OCR
+  alternatives. All scans still require review.
+- Install the SDK and CLI with `python -m pip install documind-extract==0.1.0a3`.
+  Use `uvx --from documind-extract==0.1.0a3 documind-install` for the optional
+  Qwen environment. Qwen is available for experiments outside the scanner.
+- Restart long-running local API processes and rebuild the web app after an
+  upgrade. Older API processes can reject the new scan fields. Existing
+  drafts can be read, but new evidence requires a fresh scan.
+
+### Standalone installer
+
+The [standalone installer](../README.md#install-documind-with-a-local-model)
+bundles the SDK wheel and installs the platform runtime and verified Qwen
+weights during setup. Build both distributions in an empty directory with
+`python -m build --outdir dist/standalone`, then run
+`python -m benchmarks.artifacts dist/standalone`. Share the resulting
+`documind-setup.pyz` and verify its checksum against `SHA256SUMS`.
+The release workflow tests the installer on Windows, Linux and macOS before
+publishing the wheel and source archive to PyPI. The zipapp is a separate
+workflow artifact. No model binaries are distributed in these archives.
+
 ## 0.1.0a2 · Documentation update
 
 The [PyPI guide](https://pypi.org/project/documind-extract/0.1.0a2/) now

@@ -78,7 +78,10 @@ Use Pillow for decoding and OpenCV for selective corrections. Retain the inverse
 
 Start with one warm worker and one page in memory per job. Use separate processes for parallel PDFium operations [1]. Test native Apple Silicon installs before selecting dependency versions. Pin the winning runtime and weight checksum in a model manifest.
 
-> Defer generative models. Add a local vision fallback only if a held-out experiment shows fewer accepted errors at an affordable cost. Require source evidence for every proposed value.
+> [Phase 2](phase-2.md) uses no LLM. Keep native extraction lightweight and OCR
+> optional. Match labels using text and layout, verify amounts using explicit
+> rules and leave ambiguous values for human review. Measure precision, recall,
+> speed and installation size together.
 
 # Repository structure
 
@@ -358,7 +361,12 @@ Include idle compute, storage, retry infrastructure and any fallback charges. Ad
 
 ## After the first release
 
-Prioritize receipts, purchase orders, Arabic and English mixed layouts, supplier templates and optional local vision models using the largest measured sources of error or review time. Introduce one change at a time and rerun the frozen benchmark.
+Follow the [Phase 2 development plan (M8–M14)](phase-2.md) to improve precision
+and speed on unfamiliar invoices without an LLM. Compare selective OCR, layout
+analysis, contextual label matching and deterministic billing checks against
+the frozen benchmark and unseen suppliers. Publish the [remaining limitations](phase-2.md#remaining-limitations-report).
+Receipts, standalone purchase orders and mixed Arabic and English layouts
+remain candidates for later work.
 
 > A developer preview can ship in review-only mode. Automatic acceptance requires an explicit, tested risk threshold and sufficient evidence for each supported document group.
 

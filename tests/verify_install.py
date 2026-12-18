@@ -35,6 +35,7 @@ for module in (
     "pytesseract",
     "pytest",
     "reportlab",
+    "llama_cpp",
 ):
     assert find_spec(module) is None, module
 assert ScanResult.model_json_schema(mode="serialization")

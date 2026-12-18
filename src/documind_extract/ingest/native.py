@@ -10,6 +10,7 @@ from typing import Literal
 import pdfplumber
 from pdfplumber.page import Page as PDFPage
 from pdfplumber.utils.exceptions import MalformedPDFException, PdfminerException
+from pdfplumber.utils.text import WordExtractor
 
 from ..errors import DocumentLimitError, InvalidDocumentError
 from ..schemas import Coordinates, Span
@@ -36,17 +37,37 @@ class NativePage:
     """Search the text layer and map only the matched value back to its glyphs."""
 
     def __init__(self, page: PDFPage) -> None:
+        # Overprinted or duplicated glyphs can turn "Invoice" into "IInnvvooiiccee".
+        chars = page.chars
+        if chars and len({(c["text"], c["x0"], c["top"]) for c in chars}) < len(chars):
+            page = page.dedupe_chars(tolerance=0.25, extra_attrs=())
         self._page = page
         self.number = page.page_number
         if page.width <= 0 or page.height <= 0:
             raise InvalidDocumentError("Invalid PDF page dimensions")
         self.method: Literal["native", "ocr", "mixed"] = "native"
-        self.text = page.extract_text()
+        # WordMap owns both the word boundaries and the glyphs required by search.
+        # Build it once instead of regrouping every character for table extraction.
+        self._words = WordExtractor().extract_wordmap(page.chars)
+        self._textmap = self._words.to_textmap(presorted=True, layout_bbox=page.bbox)
+        self.text = self._textmap.as_string
+        self.suspect = bool(self.text.strip()) and (
+            self.text.count("(cid:") * 8 > len(self.text)
+            or self.text.count("\ufffd") * 5 > len(self.text)
+            or not any(
+                c["x0"] < c["x1"]
+                and c["top"] < c["bottom"]
+                and page.bbox[0] <= c["x0"] < page.bbox[2]
+                and page.bbox[1] <= c["top"] < page.bbox[3]
+                for c in chars
+            )
+        )
         # A large raster region can contain the entire body below a digital header.
         images = [
             img
             for img in page.images
             if img["width"] * img["height"] >= 0.15 * page.width * page.height
+            or (img["width"] >= 0.55 * page.width and img["height"] >= 0.07 * page.height)
         ]
         self.body_region: Coordinates | None = None
         if images:
@@ -61,7 +82,7 @@ class NativePage:
     def table_words(self) -> Iterator[Token]:
         page = self._page
         left, top, _, _ = page.bbox
-        for word in page.extract_words():
+        for word, _ in self._words.tuples:
             box = (
                 max(0.0, (word["x0"] - left) / page.width),
                 max(0.0, (word["top"] - top) / page.height),
@@ -76,7 +97,7 @@ class NativePage:
     def find(self, pattern: str, group: int = 1) -> Iterator[Span]:
         page = self._page
         left, top, _, _ = page.bbox
-        for hit in page.search(
+        for hit in self._textmap.search(
             re.compile(pattern, re.I | re.M | re.ASCII),
             main_group=group,
             return_groups=False,
