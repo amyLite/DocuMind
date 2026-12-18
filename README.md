@@ -9,11 +9,45 @@ optional offline OCR. No API key is required.
 
 ## Architecture
 
-The SDK, CLI and local web app share one scanner. Every result includes
-the evidence behind the extracted values and goes to human review.
-[Open the full-size diagram](docs/workflow.svg) or [follow a scan step by step](#application-workflow).
+The Python SDK, CLI and local web app use the same scanner. DocuMind
+selects an extraction method for each page and keeps the source location
+of each value so you can check it against the document.
 
-[![DocuMind reads native PDF text or runs offline OCR, extracts invoice tables or bank transactions, checks amounts and returns evidence for review. Optional Qwen setup runs separately.](docs/architecture.png)](docs/workflow.svg)
+```mermaid
+flowchart TD
+    Input["PDF, PNG or JPEG"] --> Page{"Page content?"}
+    Page -->|Selectable text| Native["Read native PDF text"]
+    Page -->|Mixed| Mixed["Keep native text and<br/>OCR scanned regions"]
+    Page -->|Image only| OCR["Prepare the image<br/>and run offline OCR"]
+    Native --> Evidence["Map text to pages<br/>and bounding boxes"]
+    Mixed --> Evidence
+    OCR --> Evidence
+
+    Evidence --> Type{"Document type"}
+    Type -->|Invoice| Invoice["Extract fields and tables<br/>Link records across pages"]
+    Invoice --> Charges["Check charges, payments<br/>and billing terms"]
+    Charges --> Coverage["Retry uncertain OCR amounts<br/>and report coverage gaps"]
+    Type -->|Bank statement| Statement["Read transactions<br/>in printed order"]
+    Statement --> Balances["Reconcile transactions<br/>and account balances"]
+
+    Coverage --> Result["JSON with evidence<br/>and check results"]
+    Balances --> Result
+    Result --> Review["Human review"]
+    Review -->|Correct a value| Edit["Save the edit and<br/>rerun checks"]
+    Edit --> Review
+    Review -->|Export in the web app| Export["JSON with evidence<br/>or CSV rows"]
+
+    classDef source fill:#e6f4ff,stroke:#3975a3,color:#143654
+    classDef check fill:#dff6ee,stroke:#198371,color:#104c42
+    classDef review fill:#fff2d6,stroke:#ba812b,color:#704605
+    class Input,Native,Mixed,OCR,Evidence source
+    class Charges,Balances,Coverage,Result check
+    class Review,Edit review
+```
+
+OCR requires an [enabled OCR engine](#check-which-pages-used-ocr).
+Every completed scan has `status="review"`. The optional Qwen model runs
+separately from this workflow. [Follow a scan step by step](#application-workflow).
 
 ## Choose an installation
 
