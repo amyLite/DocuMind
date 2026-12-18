@@ -5,7 +5,16 @@ DocuMind extracts line items and transactions, checks totals and balances,
 and highlights the original text behind each value. It runs locally with
 optional offline OCR. No API key is required.
 
-[**PyPI · documind-extract**](https://pypi.org/project/documind-extract/) · [Python SDK and CLI](#sdk-and-cli) · [Local review app](#local-review-app) · [HTTP API](#local-http-api) · [Benchmarks and release notes](docs/release.md)
+[**PyPI · documind-extract**](https://pypi.org/project/documind-extract/) · [Quick start](#quick-start) · [Architecture](#architecture) · [Application workflow](#application-workflow) · [Python SDK and CLI](#sdk-and-cli) · [Local review app](#local-review-app) · [HTTP API](#local-http-api) · [Benchmarks and release notes](docs/release.md)
+
+## Architecture
+
+The Python SDK, CLI and local review app use the same scanner. It inspects
+each page, combines native text and OCR results, and checks the extracted
+amounts against the document. The diagram shows the planned architecture.
+The current preview sends every scan to human review.
+
+[![DocuMind architecture showing page inspection, native text and OCR, financial checks and review](docs/architecture.png)](docs/architecture.png)
 
 ## Quick start
 
@@ -48,6 +57,63 @@ values. Every completed scan in this preview requires human review.
 | [Reconcile a bank statement](#bank-statements) | Trace signed transactions and running balances across pages. |
 | [Review a mismatch](#review-a-mismatch) | Compare a printed total with the calculation and export reviewed JSON or CSV. |
 | [Run a benchmark](#release-benchmark) | Reproduce synthetic accuracy and latency measurements. |
+
+## Application workflow
+
+This diagram shows the **planned end-to-end application**. The preview returns JSON
+with `status: review` for both document types. Automatic acceptance is planned
+for a later release.
+
+```mermaid
+flowchart TD
+    Web["Upload a PDF or image<br/>in the local web app"] --> Input
+    SDK["Pass a file or bytes<br/>to the Python SDK"] --> Input
+    Input["Check file type, size<br/>and page count"] --> Page{"Inspect each page"}
+
+    Page -->|Selectable text| Native["Extract native text<br/>and coordinates"]
+    Page -->|Mixed content| Mixed["Keep native text and<br/>locate image regions"]
+    Page -->|Image only| Image["Prepare the full page"]
+    Mixed --> OCR["Rotate and deskew as needed<br/>then run local OCR"]
+    Image --> OCR
+    Native --> Merge["Merge page text<br/>and source locations"]
+    Mixed --> Merge
+    OCR --> Merge
+
+    Merge --> Layout["Identify document type<br/>and layout"]
+    Layout -->|Invoice| Invoice["Extract invoice fields,<br/>line items, tax and totals"]
+    Layout -->|Bank statement| Bank["Extract transactions<br/>and balances"]
+    Invoice --> Validate["Reconcile amounts and flag<br/>missing or conflicting values"]
+    Bank --> Validate
+    Validate -->|Uncertain reading| Retry["Retry the affected region<br/>with OCR once"]
+    Retry --> Recheck["Compare evidence and<br/>rerun financial checks"]
+    Retry -.->|If still unclear| Vision["Optional future step<br/>Local vision model"]
+    Vision -.-> Recheck
+    Validate -->|No retry needed| Decide
+    Recheck --> Decide{"Meets automatic<br/>acceptance criteria?"}
+
+    Decide -->|Yes| Accepted["Structured JSON<br/>status: accepted"]
+    Decide -->|No| Review["Structured JSON<br/>status: review"]
+    Review --> Human["Inspect highlighted sources<br/>and correct fields"]
+    Human --> Revalidate["Recalculate checks and<br/>record the edits"]
+    Revalidate --> Reviewed["Reviewed JSON<br/>with original values and edits"]
+    Accepted --> Export["Export JSON with evidence<br/>or CSV rows"]
+    Reviewed --> Export
+
+    classDef accepted fill:#dcfce7,stroke:#15803d,color:#14532d
+    classDef review fill:#fff4d6,stroke:#b7791f,color:#713f12
+    classDef optional fill:#f1f5f9,stroke:#64748b,color:#334155,stroke-dasharray:5 4
+    class Accepted accepted
+    class Review,Human,Revalidate,Reviewed review
+    class Vision optional
+```
+
+[Open the full-size workflow diagram](docs/workflow.svg)
+
+Automatic acceptance requires a supported layout, unambiguous required fields,
+passing financial checks and confidence calibrated for that document type.
+Both outcomes return JSON with source evidence. The review screen preserves
+the original values alongside edits and marks exports as drafts by default.
+The optional local vision step depends on benchmark results.
 
 ## See a mismatch in the review app
 
@@ -824,70 +890,6 @@ Open the report in your editor or use `python -m json.tool benchmarks/reports/re
 The [M7 report](docs/release.md) explains the counts, timing protocol, known
 misses and offline wheel checks. The manual GitHub Actions benchmark saves both
 `latest.json` and `release.json`. Compare speed only on consistent hardware.
-
-## Application workflow
-
-This diagram shows the **planned end-to-end application**. The preview returns JSON
-with `status: review` for both document types. Automatic acceptance is planned
-for a later release.
-
-```mermaid
-flowchart TD
-    Web["Upload a PDF or image<br/>in the local web app"] --> Input
-    SDK["Pass a file or bytes<br/>to the Python SDK"] --> Input
-    Input["Check file type, size<br/>and page count"] --> Page{"Inspect each page"}
-
-    Page -->|Selectable text| Native["Extract native text<br/>and coordinates"]
-    Page -->|Mixed content| Mixed["Keep native text and<br/>locate image regions"]
-    Page -->|Image only| Image["Prepare the full page"]
-    Mixed --> OCR["Rotate and deskew as needed<br/>then run local OCR"]
-    Image --> OCR
-    Native --> Merge["Merge page text<br/>and source locations"]
-    Mixed --> Merge
-    OCR --> Merge
-
-    Merge --> Layout["Identify document type<br/>and layout"]
-    Layout -->|Invoice| Invoice["Extract invoice fields,<br/>line items, tax and totals"]
-    Layout -->|Bank statement| Bank["Extract transactions<br/>and balances"]
-    Invoice --> Validate["Reconcile amounts and flag<br/>missing or conflicting values"]
-    Bank --> Validate
-    Validate -->|Uncertain reading| Retry["Retry the affected region<br/>with OCR once"]
-    Retry --> Recheck["Compare evidence and<br/>rerun financial checks"]
-    Retry -.->|If still unclear| Vision["Optional future step<br/>Local vision model"]
-    Vision -.-> Recheck
-    Validate -->|No retry needed| Decide
-    Recheck --> Decide{"Meets automatic<br/>acceptance criteria?"}
-
-    Decide -->|Yes| Accepted["Structured JSON<br/>status: accepted"]
-    Decide -->|No| Review["Structured JSON<br/>status: review"]
-    Review --> Human["Inspect highlighted sources<br/>and correct fields"]
-    Human --> Revalidate["Recalculate checks and<br/>record the edits"]
-    Revalidate --> Reviewed["Reviewed JSON<br/>with original values and edits"]
-    Accepted --> Export["Export JSON with evidence<br/>or CSV rows"]
-    Reviewed --> Export
-
-    classDef accepted fill:#dcfce7,stroke:#15803d,color:#14532d
-    classDef review fill:#fff4d6,stroke:#b7791f,color:#713f12
-    classDef optional fill:#f1f5f9,stroke:#64748b,color:#334155,stroke-dasharray:5 4
-    class Accepted accepted
-    class Review,Human,Revalidate,Reviewed review
-    class Vision optional
-```
-
-[Open the full-size workflow diagram](docs/workflow.svg)
-
-Automatic acceptance requires a supported layout, unambiguous required fields,
-passing financial checks and confidence calibrated for that document type.
-Both outcomes return JSON with source evidence. The review screen preserves
-the original values alongside edits and marks exports as drafts by default.
-The optional local vision step depends on benchmark results.
-
-<details>
-<summary>View the architecture diagram</summary>
-
-<img width="842" alt="DocuMind architecture" src="https://github.com/user-attachments/assets/71d4bf5d-0215-47b0-b545-75ec0264324d" />
-
-</details>
 
 ## Development
 
