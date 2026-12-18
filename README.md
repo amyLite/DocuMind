@@ -9,9 +9,12 @@ optional offline OCR. No API key is required.
 
 ## Architecture
 
-The Python SDK, CLI and local web app use the same scanner. DocuMind
-selects an extraction method for each page and keeps the source location
-of each value so you can check it against the document.
+**M13 will add an optional local AI fallback for invoices.** When a billing term or
+relationship is unclear, DocuMind will ask Qwen to interpret the relevant
+text and table rows. Python will verify the evidence and calculate the amounts.
+The purple section shows the proposed M13 workflow. In **0.1.0a3**, the
+[installer](#install-documind-with-a-local-model) can set up Qwen, but scans
+run without it.
 
 ```mermaid
 flowchart TD
@@ -23,15 +26,21 @@ flowchart TD
     Mixed --> Evidence
     OCR --> Evidence
 
-    Evidence --> Type{"Document type"}
-    Type -->|Invoice| Invoice["Extract fields and tables<br/>Link records across pages"]
-    Invoice --> Charges["Check charges, payments<br/>and billing terms"]
-    Charges --> Coverage["Retry uncertain OCR amounts<br/>and report coverage gaps"]
-    Type -->|Bank statement| Statement["Read transactions<br/>in printed order"]
-    Statement --> Balances["Reconcile transactions<br/>and account balances"]
+    Evidence -->|Invoice| Rules["Group fields and tables<br/>Link records across pages<br/>Apply known rules"]
+    Evidence -->|Bank statement| Statement["Read transactions and<br/>reconcile balances"]
 
+    Rules --> Route{"Unclear terms<br/>or links?"}
+    Route -->|No| Validate
+    Route -->|Yes, AI unavailable or off| Gap
+    Route -->|Yes, AI enabled| Context["M13 · Planned AI fallback<br/>Select relevant text and rows"]
+    Context --> LLM["Local LLM · Qwen2.5-1.5B<br/>Propose rules and links<br/>with source references"]
+    LLM --> Verify{"Valid structure<br/>and evidence?"}
+    Verify -->|Yes| Validate["Python checks amounts,<br/>payments and totals"]
+    Verify -->|No| Gap["Flag unresolved items<br/>for human review"]
+    Gap -->|Check supported items| Validate
+    Validate --> Coverage["Report discrepancies<br/>and coverage gaps"]
     Coverage --> Result["JSON with evidence<br/>and check results"]
-    Balances --> Result
+    Statement --> Result
     Result --> Review["Human review"]
     Review -->|Correct a value| Edit["Save the edit and<br/>rerun checks"]
     Edit --> Review
@@ -40,14 +49,20 @@ flowchart TD
     classDef source fill:#e6f4ff,stroke:#3975a3,color:#143654
     classDef check fill:#dff6ee,stroke:#198371,color:#104c42
     classDef review fill:#fff2d6,stroke:#ba812b,color:#704605
+    classDef ai fill:#eee8ff,stroke:#7953ba,color:#392267
     class Input,Native,Mixed,OCR,Evidence source
-    class Charges,Balances,Coverage,Result check
-    class Review,Edit review
+    class Route,Context,LLM,Verify ai
+    class Validate,Statement,Coverage,Result check
+    class Review,Edit,Gap review
 ```
 
-OCR requires an [enabled OCR engine](#check-which-pages-used-ocr).
-Every completed scan has `status="review"`. The optional Qwen model runs
-separately from this workflow. [Follow a scan step by step](#application-workflow).
+For example, given “First two days free, then AED 75 per day, capped at AED 225,”
+Qwen would propose the free period, rate and cap. DocuMind would check those
+values and their scope against the source. For seven days in storage, Python
+would calculate `min((7 − 2) × 75, 225) = AED 225`. If the source is unclear,
+the charge stays unresolved for review.
+
+[Current scan workflow](#application-workflow) · [M13 development plan](docs/phase-2.md#m13-local-ai-for-unresolved-invoice-terms)
 
 ## Choose an installation
 

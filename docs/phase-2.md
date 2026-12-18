@@ -1,4 +1,4 @@
-# DocuMind Phase 2 · High precision and fast extraction without an LLM
+# DocuMind Phase 2 · Fast extraction and verifiable financial checks
 
 **Development plan for M8–M14 · December 2026 · Proposed targets**
 
@@ -11,10 +11,11 @@ invoice immediately and add offline OCR only if they need scanned documents.
 When an invoice has an unfamiliar layout, DocuMind should return the fields it
 can support, show what it could not resolve and explain any billing discrepancy.
 
-**Phase 2 uses no LLM anywhere in the extraction or review process.** There is
-no local language server, generative fallback, embedding download or hosted
-inference. RapidOCR remains an optional recognition engine for images. The
-base SDK needs no model weights, GPU, browser or background service.
+**The M8–M12 baseline runs without an LLM.** RapidOCR remains optional for
+images. The base SDK needs no model weights, GPU, browser or background
+service. [M13](#m13-local-ai-for-unresolved-invoice-terms) will evaluate a
+local language model only for invoice terms and relationships the baseline
+cannot resolve. See the [proposed workflow](../README.md#architecture).
 
 Three decisions guide implementation.
 
@@ -40,7 +41,7 @@ printed total is wrong, preserve it and show the calculation alongside it.
 | [M10](#m10-match-unfamiliar-labels) | Lightweight label matching with layout context | False field assignments and missed aliases |
 | [M11](#m11-resolve-ambiguity-and-control-latency) | Evidence-based decisions, review reasons and runtime limits | Wrong values, unresolved values and p95 latency |
 | [M12](#m12-verify-billing-conditions) | Explicit billing rules and traceable calculations | False alarms and missed discrepancies |
-| [M13](#m13-reuse-verified-corrections) | Optional, reversible mappings for recurring layouts | Fewer repeated corrections without cross-supplier errors |
+| [M13](#m13-local-ai-for-unresolved-invoice-terms) | Optional local interpretation of unresolved invoice terms and links | Additional verified findings, false alarms, latency and memory |
 | [M14](#m14-benchmark-and-release) | Reproducible comparison and published limitations | Quality, speed, footprint and remaining failure counts |
 
 Follow the milestones in order. Establish the measurement harness before M8,
@@ -599,7 +600,29 @@ python -m benchmarks.interpret
 python -m benchmarks.interpret --model-dir /path/to/local/model
 ```
 
-## M13 Reuse verified corrections
+## M13 Local AI for unresolved invoice terms
+
+**Planned.** Version 0.1.0a3 can install Qwen and test local inference.
+The scanner does not yet invoke it. The goal is to resolve unfamiliar billing
+language without slowing down invoices that existing rules can handle.
+
+| Step | Work |
+|---|---|
+| M13.1 | Group related headings, line items, references and subtotals by section, including several shipments on one page. |
+| M13.2 | Define structured billing rules for quantities, rates, dates, units, minimums, caps, credits and exceptions. Require source references. |
+| M13.3 | Connect sections across pages using explicit identifiers. Keep ambiguous matches unresolved. |
+| M13.4 | Evaluate pretrained Qwen2.5-1.5B-Instruct locally on selected clauses and rows. Start without LoRA. |
+| M13.5 | Verify the proposed structure, values, units, scope and references against the original evidence. Python performs all arithmetic. |
+| M13.6 | Invoke the model only when enabled and needed. If unavailable, timed out or unsupported by evidence, continue known checks and flag gaps for review. |
+| M13.7 | Compare the baseline and AI path on unseen layouts. Record missed discrepancies, false alarms, time, peak memory and how often the model runs. |
+| M13.8 | Use the results to decide whether to retain the fallback or test fine-tuning for specific recurring errors. |
+
+For example, a rate change can depend on a shipment's departure date. The
+model may propose that link. DocuMind must verify the shipment, date and
+rate period before Python calculates a charge. A missing register entry or
+two plausible shipments should lead to review without a suggested amount.
+
+## Future work · Reuse verified corrections
 
 **Goal.** Help a user with recurring invoices without silently retaining
 documents or training on corrections. Start with local, reversible field mappings.
@@ -648,8 +671,8 @@ student or apply the mapping to another school's unrelated layout.
 
 **Decision.** Can a user process a new supplier's invoice accurately and
 quickly on ordinary hardware? Identify exactly which documents still require
-manual interpretation. Keep all final evaluations free of an LLM, including
-the scorer.
+manual interpretation. Report the deterministic baseline separately from
+the optional M13 path. Use the same independent, model-free scorer for both.
 
 ### Compare the same inputs
 
@@ -743,8 +766,7 @@ the next improvement. Include failures that have no practical fix yet.
 
 Rank gaps by affected documents, financial impact and review effort. Distinguish
 problems solvable with a better parser from those requiring new source material
-or human judgment. Use the findings to prioritize the next release. No LLM
-integration is scheduled.
+or human judgment. Use the findings to prioritize the next release.
 
 ### Release decision
 

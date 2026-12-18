@@ -78,7 +78,7 @@ Use Pillow for decoding and OpenCV for selective corrections. Retain the inverse
 
 Start with one warm worker and one page in memory per job. Use separate processes for parallel PDFium operations [1]. Test native Apple Silicon installs before selecting dependency versions. Pin the winning runtime and weight checksum in a model manifest.
 
-> [Phase 2](phase-2.md) uses no LLM. Keep native extraction lightweight and OCR
+> The [M8–M12 baseline](phase-2.md) uses no LLM. Keep native extraction lightweight and OCR
 > optional. Match labels using text and layout, verify amounts using explicit
 > rules and leave ambiguous values for human review. Measure precision, recall,
 > speed and installation size together.
@@ -362,7 +362,9 @@ Include idle compute, storage, retry infrastructure and any fallback charges. Ad
 ## After the first release
 
 Follow the [Phase 2 development plan (M8–M14)](phase-2.md) to improve precision
-and speed on unfamiliar invoices without an LLM. Compare selective OCR, layout
+and speed on unfamiliar invoices. [M13](phase-2.md#m13-local-ai-for-unresolved-invoice-terms)
+will compare an optional local AI fallback with the existing model-free
+financial checks. Compare selective OCR, layout
 analysis, contextual label matching and deterministic billing checks against
 the frozen benchmark and unseen suppliers. Publish the [remaining limitations](phase-2.md#remaining-limitations-report).
 Receipts, standalone purchase orders and mixed Arabic and English layouts
