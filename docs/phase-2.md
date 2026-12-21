@@ -13,9 +13,10 @@ can support, show what it could not resolve and explain any billing discrepancy.
 
 **The M8–M12 baseline runs without an LLM.** RapidOCR remains optional for
 images. The base SDK needs no model weights, GPU, browser or background
-service. [M13](#m13-local-ai-for-unresolved-invoice-terms) will evaluate a
-local language model only for invoice terms and relationships the baseline
-cannot resolve. See the [proposed workflow](../README.md#architecture).
+service. [M13](#m13-local-ai-for-unresolved-invoice-terms) adds invoice
+recovery and tariff checks to the default path. An optional local language
+model can help with unresolved column headings and billing terms.
+See the [current workflow](../README.md#architecture).
 
 Three decisions guide implementation.
 
@@ -41,7 +42,7 @@ printed total is wrong, preserve it and show the calculation alongside it.
 | [M10](#m10-match-unfamiliar-labels) | Lightweight label matching with layout context | False field assignments and missed aliases |
 | [M11](#m11-resolve-ambiguity-and-control-latency) | Evidence-based decisions, review reasons and runtime limits | Wrong values, unresolved values and p95 latency |
 | [M12](#m12-verify-billing-conditions) | Explicit billing rules and traceable calculations | False alarms and missed discrepancies |
-| [M13](#m13-local-ai-for-unresolved-invoice-terms) | Optional local interpretation of unresolved invoice terms and links | Additional verified findings, false alarms, latency and memory |
+| [M13](#m13-local-ai-for-unresolved-invoice-terms) | Recover scanned tables, verify shipment charges and use optional local AI for unclear labels or terms | Row coverage, additional verified findings, false alarms, latency and memory |
 | [M14](#m14-benchmark-and-release) | Reproducible comparison and published limitations | Quality, speed, footprint and remaining failure counts |
 
 Follow the milestones in order. Establish the measurement harness before M8,
@@ -51,8 +52,8 @@ for the current milestone.
 ## M8–M12 implementation results
 
 The local SDK and review app now include M8 through M12. OCR remains optional.
-All results require human review. M13 and M14 remain planned, and the final
-test families have been reserved. The following measurements use **synthetic
+All results require human review. M13 is available in the development checkout.
+M14 remains planned. The following measurements use **synthetic
 development fixtures** on the reference M1. They do not establish accuracy on
 new suppliers or private invoices.
 
@@ -602,9 +603,8 @@ python -m benchmarks.interpret --model-dir /path/to/local/model
 
 ## M13 Local AI for unresolved invoice terms
 
-**Planned.** Version 0.1.0a3 can install Qwen and test local inference.
-The scanner does not yet invoke it. The goal is to resolve unfamiliar billing
-language without slowing down invoices that existing rules can handle.
+**Implemented in the development checkout through M13.13.** The rules work
+with AI off. The published 0.1.0a3 scanner predates these changes.
 
 | Step | Work |
 |---|---|
@@ -616,11 +616,108 @@ language without slowing down invoices that existing rules can handle.
 | M13.6 | Invoke the model only when enabled and needed. If unavailable, timed out or unsupported by evidence, continue known checks and flag gaps for review. |
 | M13.7 | Compare the baseline and AI path on unseen layouts. Record missed discrepancies, false alarms, time, peak memory and how often the model runs. |
 | M13.8 | Use the results to decide whether to retain the fallback or test fine-tuning for specific recurring errors. |
+| M13.9 | Recognize unfamiliar invoice titles using independent billing labels, charge rows or an explicit invoice total. Preserve conflicting readings for review. |
+| M13.10 | Preserve narrow OCR columns, join split descriptions and separate shipment measurements, charge rows, summaries and trailing numbered tariffs. |
+| M13.11 | Let local Qwen propose one missing column role or classify an unfamiliar tariff heading. Verify the proposal against the source before using it. |
+| M13.12 | Check dimensional weight, rounding, rate thresholds, storage allowances, included services, credit memos and settlement against supported printed terms. |
+| M13.13 | Return partial evidence when a later invoice page cannot be read. Report coverage gaps and show when the app skipped or used Qwen. |
 
-For example, a rate change can depend on a shipment's departure date. The
-model may propose that link. DocuMind must verify the shipment, date and
-rate period before Python calculates a charge. A missing register entry or
-two plausible shipments should lead to review without a suggested amount.
+### What the scanner checks
+
+For invoices with a shipment register, each section ends with its printed
+shipment subtotal. Its waybill and lot must
+agree with a unique register entry. A carried amount must also reference the
+correct source page. Reconcile each level against printed inputs to isolate
+copying mistakes. Keep original spans and use Decimal for money. Unsupported
+conditions and ambiguous links stay open for review.
+
+For page-level shipments, read dimensions, piece count, gross weight, days
+held and the master waybill separately from the charges. A supported tariff
+can specify a volume divisor, a rounding increment and different rates below
+and at or above a weight threshold. Use the rounded higher weight for the
+specified services. Match the original waybill fee before flagging an
+included relay service. Match a credit memo to its route and check that
+rebates and deposits are deducted once. Keep the printed total separate
+from the balance after payment.
+
+### When local AI runs
+
+Enable `ai="auto"` in the SDK, `--ai auto` in the CLI or the Qwen option in
+**Help** before uploading. The scanner allows one local request per invoice
+with a 15-second timeout. It considers these tasks in order.
+
+1. **Column mapping.** A detected grid must have exactly one missing role
+   among description, quantity, unit price and amount. Qwen receives up to
+   eight candidate headings and their value types. Accept a unique mapping
+   only if quantity times price equals the printed amount on at least two
+   distinct price and amount pairs and at least two thirds of all rows.
+   Preserve the other rows for discrepancy checks. Recheck each grid before
+   reusing the proposal.
+2. **Tariff heading.** Classify one unfamiliar heading using its printed
+   clause. The whole clause must match a supported English rule. Check
+   order references, currency and units before calculating a charge.
+   An unrecognized exception can leave the tariff unresolved.
+3. **Storage terms.** For a day-based charge linked to a unique register
+   entry, propose which three printed numbers mean free days, daily rate
+   and cap. Verify their positions and units before using them.
+
+Qwen cannot restore missing pixels, generate amounts or authorize a payment.
+Python calculates the results with Decimal. Review rechecks the evidence
+without another model call. Missing weights, timeouts and rejected proposals
+leave independent checks available. A missing `timings_ms.local_ai` means
+the scanner skipped inference. Inspect `warnings`, `storage_proposal` and
+`coverage.gaps` to distinguish a verified mapping from an unresolved one.
+
+### Recovery limits and regression checks
+
+Recovery needs readable text and aligned cells. If a later OCR recognition
+pass fails, keep the readable invoice pages, report the page number and
+withhold checks that need a complete set of rows. Missing OCR support and
+documents without enough invoice evidence can still fail. A row with a
+completed arithmetic check can still have an unresolved contract check.
+
+Run these checks in the [development environment](../README.md#run-locally).
+The unit tests use synthetic observations and controlled model answers.
+
+```sh
+python -m pytest -q tests/unit/test_invoice_recovery.py tests/unit/test_shipments.py
+python -m benchmarks.ocr --engines rapidocr
+```
+
+In a separate local Qwen smoke test, the scanner recovered an “Extended
+billing” amount column, mapped “Warehousing” to a supported storage rule
+and rejected an unsupported exception. These examples exercise the new
+paths. M14 still needs an independent evaluation of unfamiliar headings,
+partly unreadable scans and tariff variants.
+
+### M13.7–M13.8 evaluation and decision
+
+The figures below record the original storage-only experiment, before
+column mapping and tariff classification were added.
+
+Run `python -m benchmarks.local_ai` with the checkout's developer and server
+extras. Install the model in that environment first to exercise inference.
+The benchmark uses 14 synthetic PDFs with varying column orders, clean charges,
+exceptions and ambiguous references. Expected discrepancies are separate from
+the PDF generator. The initial development cases informed the rules, so these
+numbers describe a regression suite and do not estimate production accuracy.
+
+| Local Apple Silicon run | AI off | AI auto |
+|---|---:|---:|
+| Missed discrepancies out of 7 | 3 | 1 |
+| Documents with false alarms | 0 | 0 |
+| Documents routed to Qwen | 0 | 7 |
+| Verified proposals | 0 | 4 |
+| Median scan time | 37.7 ms | 747.6 ms |
+| Median scan time when routed | — | 1.58 s |
+| Total time for all 14 scans | 0.55 s | 11.58 s |
+| Peak sampled process-tree RSS | 65.8 MiB | 1,355.2 MiB |
+
+The remaining miss put the daily rate before the free period. The verifier
+left the charge unresolved. Keep Qwen opt-in and defer LoRA. The extra time
+and memory are substantial, and this sample is too small to justify training.
+Measure more independent clause families before broadening the fallback.
+Cross-page links and date boundaries still require explicit evidence.
 
 ## Future work · Reuse verified corrections
 

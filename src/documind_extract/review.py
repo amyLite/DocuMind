@@ -9,10 +9,11 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 from pydantic import Field as Limit
 
-from .extract.invoice.sections import SCHEDULE_AMOUNT
+from .extract.invoice.sections import SCHEDULE_AMOUNT, SECTION_MONEY
 from .extract.invoice.totals import LABELS, PAGE_SUBTOTAL, parse_amount
 from .extract.statement.account import REQUIRED as STATEMENT_FIELDS
 from .schemas import Check, Coverage, Field, ScanResult
+from .validate.billing import Billing
 from .validate.common import ManualValue
 from .validate.coverage import coverage
 from .validate.invoice import REQUIRED, validate_invoice
@@ -44,6 +45,9 @@ class Review(BaseModel):
 
 _MONEY = {
     *LABELS,
+    "base",
+    "screen",
+    "screening",
     "handling",
     "storage",
     "transfer",
@@ -60,7 +64,12 @@ Row = dict[str, Field | ManualValue | None]
 
 
 def _manual(key: str, value: str, currency: str | None) -> ManualValue:
-    if key in _MONEY or PAGE_SUBTOTAL.fullmatch(key) or SCHEDULE_AMOUNT.fullmatch(key):
+    if (
+        key in _MONEY
+        or PAGE_SUBTOTAL.fullmatch(key)
+        or SCHEDULE_AMOUNT.fullmatch(key)
+        or SECTION_MONEY.fullmatch(key)
+    ):
         amount, code = parse_amount(value, currency)
         if amount is None or (code and code != currency):
             raise ValueError("Enter a decimal amount in the document currency.")
@@ -73,6 +82,8 @@ def _manual(key: str, value: str, currency: str | None) -> ManualValue:
         "posting_date",
         "value_date",
         "period_start",
+        "valid_from",
+        "valid_through",
         "period_end",
     }:
         parsed = date.fromisoformat(value)
@@ -108,6 +119,25 @@ def review_invoice(result: ScanResult, edits: list[Edit]) -> Review:
 
 def review_document(result: ScanResult, edits: list[Edit]) -> Review:
     """Recompute from supplied observations. Never trust client status or checks."""
+    return _review(result, edits, None)
+
+
+class ReviewSession:
+    """One in-memory draft. Pass the current edit list on each call, or [] to reset.
+
+    Discard when finished. No client-provided check is ever reused. The HTTP
+    API stays stateless and always calls review_document instead.
+    """
+
+    def __init__(self, result: ScanResult):
+        self._document = result.model_copy(deep=True)
+        self._history: list[Billing] = []
+
+    def review(self, edits: list[Edit]) -> Review:
+        return _review(self._document, edits, self._history)
+
+
+def _review(result: ScanResult, edits: list[Edit], history: list[Billing] | None) -> Review:
     statement = result.document_type == "bank_statement"
     if (
         result.document_type == "unknown"
@@ -175,7 +205,10 @@ def review_document(result: ScanResult, edits: list[Edit]) -> Review:
             if key == "quantity" and not _QUANTITY.fullmatch(str(cell.value)):
                 raise ValueError("Invalid quantity.")
             if (
-                key in _MONEY or PAGE_SUBTOTAL.fullmatch(key) or SCHEDULE_AMOUNT.fullmatch(key)
+                key in _MONEY
+                or PAGE_SUBTOTAL.fullmatch(key)
+                or SCHEDULE_AMOUNT.fullmatch(key)
+                or SECTION_MONEY.fullmatch(key)
             ) and (
                 not isinstance(cell.value, Decimal)
                 or not re.fullmatch(r"-?[0-9]{1,24}(?:\.[0-9]{1,3})?", str(cell.value))
@@ -184,7 +217,14 @@ def review_document(result: ScanResult, edits: list[Edit]) -> Review:
     if statement:
         checks, reasons = validate_statement(fields, tuple(items), result.warnings)
     else:
-        checks, reasons = validate_invoice(fields, tuple(items), result.tables)
+        checks, reasons = validate_invoice(
+            fields,
+            tuple(items),
+            result.tables,
+            result.storage_proposal,
+            result.warnings,
+            billing_history=history,
+        )
     return Review(
         fields=_values(fields),
         line_items=[] if statement else [_values(row) for row in items],

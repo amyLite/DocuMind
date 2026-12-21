@@ -12,7 +12,7 @@ import {
 } from 'lucide-react'
 import '@fontsource-variable/inter'
 import './style.css'
-import { request, type Scan } from './data'
+import { request, scanEvents, type Scan } from './data'
 import { Workspace } from './Review'
 
 const samples = [
@@ -75,11 +75,15 @@ function SampleArt({ color }: { color: string }) {
   )
 }
 
+const INTERACTIVE_BUDGET_MS = 5000
+type Phase = 'pending' | 'cancelled' | 'timeout' | 'unavailable' | 'done'
+
 function App() {
-  const [session, setSession] = useState<{ file: File; scan: Scan }>()
+  const [session, setSession] = useState<{ file: File; scan: Scan; ai: boolean; phase: Phase }>()
   const [scanning, setScanning] = useState(false)
   const [drag, setDrag] = useState(false)
   const [error, setError] = useState('')
+  const [ai, setAi] = useState(false)
   const [locale, setLocale] = useState('')
   const [ocr, setOcr] = useState<boolean>()
   const abort = useRef<AbortController | null>(null)
@@ -117,9 +121,50 @@ function App() {
       const data = new FormData()
       data.append('file', file, 'document')
       data.append('document_type', 'auto')
+      performance.mark('scan-start')
       if (locale) data.append('locale', locale)
-      const result = await request<Scan>('/v1/scan', data, controller.signal)
-      if (!controller.signal.aborted) setSession({ file, scan: result })
+      if (!ai) {
+        const result = await request<Scan>('/v1/scan', data, controller.signal)
+        if (controller.signal.aborted) return
+        performance.mark('first-review-data')
+        setSession({file, scan: result, ai, phase: 'done'})
+        return
+      }
+      let preview: Scan | undefined
+      let deadline: number | undefined
+      const finish = (phase: Phase, scan = preview) => {
+        if (!scan || abort.current !== controller) return
+        setSession(current => current?.scan === preview && current?.phase === 'pending'
+          ? {file, scan, ai, phase} : current)
+      }
+      try {
+        for await (const event of scanEvents(data, controller.signal)) {
+          if (controller.signal.aborted || abort.current !== controller) return
+          if (!('scan' in event)) {
+            if (!preview) throw new Error(event.detail)
+            finish(event.phase === 'timeout' ? 'timeout' : 'unavailable')
+            return
+          }
+          if (preview) {
+            finish('done', event.scan)
+            return
+          }
+          performance.mark('first-review-data')
+          setSession({file, scan: event.scan, ai, phase: event.phase})
+          if (event.phase === 'pending') {
+            preview = event.scan
+            deadline = window.setTimeout(() => {
+              finish('timeout')
+              controller.abort()
+            }, INTERACTIVE_BUDGET_MS)
+          }
+        }
+      } catch (error) {
+        if (!preview) throw error
+        if (!controller.signal.aborted) finish('unavailable')
+      } finally {
+        window.clearTimeout(deadline)
+      }
     } catch (e) {
       if (!controller.signal.aborted) setError((e as Error).message)
     } finally {
@@ -144,7 +189,12 @@ function App() {
         </button>
       </header>
       {session ? (
-        <Workspace {...session} clear={clear} />
+        <Workspace key={session.phase === 'done' ? 'final' : 'preliminary'}
+          {...session} clear={clear} onEdit={() => {
+            if (session.phase !== 'pending') return
+            abort.current?.abort()
+            setSession(current => current && {...current, phase: 'cancelled'})
+          }} />
       ) : (
         <main className="start">
           <h1>Scan an invoice or bank statement</h1>
@@ -246,6 +296,12 @@ function App() {
               <option value="en-GB">Day / month / year</option>
               <option value="en-US">Month / day / year</option>
             </select>
+          </label>
+        )}
+        {!session && (
+          <label>
+            <input type="checkbox" checked={ai} onChange={(e) => setAi(e.target.checked)} />
+            Use local Qwen for unclear table columns and billing terms
           </label>
         )}
         <button className="primary" onClick={() => help.current?.close()}>

@@ -7,6 +7,7 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from ..extract.invoice.sections import SCHEDULE_AMOUNT, keys
 from ..extract.invoice.totals import parse_amount
+from ..extract.invoice.transfers import transfers
 from ..extract.relations import identifier, reference_rows
 from ..schemas import Check, Span, Table
 from .common import Item, compare, money
@@ -349,10 +350,14 @@ def reconcile(fields: Item, tables: Sequence[Table], currency: str | None) -> li
                 "Advance received must match the referenced receipt",
             )
         )
+    referenced = defaultdict(list)
     for table in tables:
         if table.role != "summary":
             continue
         columns = keys(table)
+        if not {"ledger", "schedule", "sheet"} & set(columns):
+            for entry in transfers(table, columns):
+                referenced[entry.page].append(entry)
         if "schedule" not in columns:
             continue
         for row in table.rows:
@@ -387,4 +392,21 @@ def reconcile(fields: Item, tables: Sequence[Table], currency: str | None) -> li
                     else "Missing schedule",
                 )
             )
+    for page, entries in referenced.items():
+        key = f"summary_{page}_amount"
+        title = text(fields, f"page_{page}_section_title").casefold()
+        entry = entries[0]
+        linked = (
+            len(entries) == 1
+            and title in entry.labels
+            and (not entry.currency or currency == entry.currency)
+        )
+        checks.append(
+            compare(
+                key,
+                money(fields.get(key), currency),
+                money(fields.get(f"page_{page}_subtotal"), currency) if linked else None,
+                f"Printed section subtotal on page {page}",
+            )
+        )
     return checks

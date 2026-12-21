@@ -363,12 +363,31 @@ Include idle compute, storage, retry infrastructure and any fallback charges. Ad
 
 Follow the [Phase 2 development plan (M8–M14)](phase-2.md) to improve precision
 and speed on unfamiliar invoices. [M13](phase-2.md#m13-local-ai-for-unresolved-invoice-terms)
-will compare an optional local AI fallback with the existing model-free
-financial checks. Compare selective OCR, layout
-analysis, contextual label matching and deterministic billing checks against
-the frozen benchmark and unseen suppliers. Publish the [remaining limitations](phase-2.md#remaining-limitations-report).
+now recovers aligned scanned tables, links shipment records, verifies supported
+tariffs and reports incomplete results. Optional local Qwen can suggest a
+column mapping or interpret one billing clause. Python verifies the source
+and calculates each amount. M14 will compare both paths against the frozen
+benchmark and unseen suppliers and publish the [remaining limitations](phase-2.md#remaining-limitations-report).
 Receipts, standalone purchase orders and mixed Arabic and English layouts
 remain candidates for later work.
+
+The [Phase 3 plan (M15–M21)](phase-3.md) covers cross-page invoice
+validation, evidence-backed corrections, selective local AI and release gates.
+See the [measurements and review-only release decision](phase-3-results.md).
+
+[Phase 4 (M22–M27)](phase-4.md) focuses on adapting to new invoice wording
+while preserving speed, source evidence and financial checks.
+
+The [Phase 5 plan (M28–M34)](phase-5.md) covers unfamiliar tables,
+unchecked billing conditions, selective local interpretation and review
+without repeated OCR. See the [synthetic evaluation and remaining release gates](phase-5-results.md).
+
+[Phase 6 (M35–M43)](phase-6.md) prioritizes the first verified discrepancy,
+compact local AI interpretation and complete financial reconciliation.
+
+[Phase 7 (M44–M50)](phase-7.md) plans selectable document types and offline
+passport extraction. The review app will default to automatic detection and
+offer a document type dropdown before upload.
 
 > A developer preview can ship in review-only mode. Automatic acceptance requires an explicit, tested risk threshold and sufficient evidence for each supported document group.
 

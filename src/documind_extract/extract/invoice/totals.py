@@ -27,14 +27,17 @@ LABELS = {
     ),
     "total": (
         r"(?:grand +)?total +fees?(?: +amount)?(?! +(?:due|paid)\b)|"
-        r"grand +total(?! +fees?\b)|gross(?: +total)?|invoice +total|"
+        r"gross +payable|grand +total(?! +fees?\b)|gross(?: +total)?|invoice +total|"
         r"total(?! +(?:due|paid|tax|vat|fees?|amount +due)\b)"
         r"(?: +amount| +incl\.? +(?:VAT|tax))?"
     ),
-    "amount_paid": r"(?:(?:amount|total|(?:total +)?fees?) +)?paid|payments?(?: +received)?",
+    "amount_paid": (
+        r"deposit +applied|"
+        r"(?:(?:amount|total|(?:total +)?fees?) +)?paid|payments?(?: +received)?"
+    ),
     "balance_due": (
         r"(?:balance|amount|total|total +amount|(?:total +)?fees?(?: +amount)?) +due|"
-        r"due|remaining +balance"
+        r"due(?! +[0-9]{1,4}[/.-][0-9]{1,2}[/.-][0-9]{1,4}\b)|remaining +balance"
     ),
 }
 TREATMENT = {

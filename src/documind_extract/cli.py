@@ -21,6 +21,12 @@ def main(argv: Sequence[str] | None = None) -> int:
     scan = commands.add_parser("scan", help="Read a PDF, PNG or JPEG and print a JSON result.")
     scan.add_argument("document", type=Path)
     scan.add_argument("--type", choices=("auto", "invoice", "bank_statement"), default="auto")
+    scan.add_argument(
+        "--ai",
+        choices=("off", "auto"),
+        default="off",
+        help="Use installed local Qwen for unclear table columns and billing terms.",
+    )
     scan.add_argument("--locale", choices=("en-US", "en-GB"), help="Resolve ambiguous dates.")
     scan.add_argument(
         "--ocr", choices=("rapidocr", "tesseract", "paddle"), help="Offline OCR engine."
@@ -33,7 +39,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     if not args.ocr and (args.model_dir or args.rotation is not None):
         scan.error("--model-dir and --rotation require --ocr")
     try:
-        result = DocumentScanner(ocr=args.ocr, model_dir=args.model_dir).scan(
+        result = DocumentScanner(ai=args.ai, ocr=args.ocr, model_dir=args.model_dir).scan(
             args.document, document_type=args.type, locale=args.locale, rotation=args.rotation
         )
     except DocuMindError as exc:

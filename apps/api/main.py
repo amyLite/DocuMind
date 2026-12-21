@@ -7,9 +7,9 @@ from contextlib import asynccontextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.datastructures import UploadFile
@@ -138,6 +138,7 @@ UPLOAD_SCHEMA = {
                             "type": "string",
                             "enum": ["auto", "invoice", "bank_statement"],
                         },
+                        "ai": {"type": "string", "enum": ["off", "auto"]},
                         "locale": {"type": "string", "enum": ["en-US", "en-GB"]},
                     },
                 }
@@ -148,7 +149,7 @@ UPLOAD_SCHEMA = {
 
 
 @app.post("/v1/scan", openapi_extra=UPLOAD_SCHEMA)
-async def scan(request: Request) -> ScanResult:
+async def scan(request: Request, response: Response) -> ScanResult:
     if not request.headers.get("content-type", "").lower().startswith("multipart/form-data;"):
         raise HTTPException(415, "Send a multipart document file.")
     slot = request.app.state.slot
@@ -160,17 +161,19 @@ async def scan(request: Request) -> ScanResult:
                 request.headers,
                 bounded(request, MAX_BYTES + 65536),
                 max_files=1,
-                max_fields=2,
+                max_fields=3,
                 max_part_size=256,
             ).parse()
         except (MultiPartException, ValueError):
             raise HTTPException(422, "Invalid multipart upload.") from None
         try:
             upload = form.get("file")
+            ai = form.get("ai", "off")
             kind, locale = form.get("document_type", "auto"), form.get("locale", "")
             if (
                 not isinstance(upload, UploadFile)
                 or kind not in ("auto", "invoice", "bank_statement")
+                or ai not in ("off", "auto")
                 or locale not in ("", "en-US", "en-GB")
             ):
                 raise HTTPException(
@@ -183,7 +186,17 @@ async def scan(request: Request) -> ScanResult:
             raise HTTPException(413, "Maximum file size is 15 MB.")
         if not data.startswith((b"%PDF-", b"\x89PNG\r\n\x1a\n", b"\xff\xd8\xff")):
             raise HTTPException(415, "Only PDF, PNG and JPEG files are supported.")
-        return await workers.scan(request, data, kind, locale, request.app.state.ocr)
+        if ai == "auto" and request.headers.get("accept") == "application/x-ndjson":
+            return StreamingResponse(
+                workers.events(request, data, kind, locale, request.app.state.ocr),
+                media_type="application/x-ndjson",
+            )
+        result = await workers.scan(request, data, kind, locale, request.app.state.ocr, ai)
+        if ai == "off" and request.headers.get("X-DocuMind-AI-Preview") == "1":
+            from documind_extract.mapping import can_assist
+
+            response.headers["X-DocuMind-AI-Eligible"] = "1" if can_assist(result) else "0"
+        return result
 
 
 class ReviewRequest(BaseModel):

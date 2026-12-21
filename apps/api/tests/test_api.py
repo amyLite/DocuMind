@@ -231,3 +231,93 @@ def test_consolidated_coverage_recalculated_from_evidence(client):
     result = response.json()
     assert result["coverage"]["checked_rows"] == 8
     assert {c["id"] for c in result["checks"] if c["outcome"] == "fail"} == set(FINDINGS)
+
+
+def test_ai_opt_in_stays_idle_for_supported_shipments(client):
+    from benchmarks.shipment_samples import shipment_invoice
+
+    data = shipment_invoice()
+    assert send(client, data, ai="remote").status_code == 422
+    response = send(client, data, ai="auto", document_type="invoice", locale="en-US")
+    assert response.status_code == 200
+    result = ScanResult.model_validate_json(response.content)
+    assert "local_ai" not in result.timings_ms
+    assert [c.id for c in result.checks if c.outcome == "fail"] == ["item_2_storage_charge"]
+
+
+def test_billing_evidence_survives_stateless_review(client):
+    from benchmarks.billing_samples import invoice
+
+    result = send(client, invoice()).json()
+    assert len(result["links"]) == 11
+    response = client.post(
+        "/v1/validate",
+        json={"result": result, "edits": [{"row": 0, "field": "freight", "value": "220.00"}]},
+    )
+    assert response.status_code == 200
+    calculations = {c["id"]: c["calculation"] for c in response.json()["checks"]}
+    assert calculations["corrected_payable"]["expected"] == "700.00"
+    assert calculations["item_1_amount__sum"]["expected"] == "329.00"
+
+
+def test_ai_preview_only_reports_actionable_questions(client):
+    from benchmarks.layout_samples import grid
+
+    data = grid(
+        ("Work narrative", "Qty", "Rate", "Extended billing"),
+        (("Valve", "2", "10.00", "20.00"), ("Bolt", "5", "20.00", "100.00")),
+    )
+    for pdf, flag in ((data, "1"), (client.get("/demo/conflict").content, "0")):
+        response = client.post(
+            "/v1/scan", files={"file": ("example.pdf", pdf)}, headers={"X-DocuMind-AI-Preview": "1"}
+        )
+        assert response.status_code == 200
+        assert response.headers["X-DocuMind-AI-Eligible"] == flag
+        assert "local_ai" not in response.json()["timings_ms"]
+
+
+def test_opt_in_stream_preserves_json_and_preliminary_results(client, monkeypatch):
+    import json
+
+    from benchmarks.unseen_samples import invoice
+
+    # Exercise the actual isolation boundary with deterministic model timing.
+    # A machine with missing or cold weights must run the same contract test.
+    start = asyncio.create_subprocess_exec
+    delay = 0
+
+    async def worker(python, isolated, script, *args, **kwargs):
+        setup = (
+            "import sys, runpy, time; from documind_extract import interpret; "
+            f"interpret.choose=lambda *_: time.sleep({delay}) or ('A','local_ai_unverified'); "
+            "sys.argv=sys.argv[1:]; runpy.run_path(sys.argv[0],run_name='__main__')"
+        )
+        return await start(python, isolated, "-c", setup, script, *args, **kwargs)
+
+    monkeypatch.setattr(asyncio, "create_subprocess_exec", worker)
+
+    def stream(pdf):
+        response = client.post(
+            "/v1/scan",
+            files={"file": ("invoice.pdf", pdf)},
+            data={"ai": "auto"},
+            headers={"Accept": "application/x-ndjson"},
+        )
+        assert response.headers["content-type"].startswith("application/x-ndjson")
+        return [json.loads(line) for line in response.iter_lines()]
+
+    doc = invoice("consulting")
+    events = stream(doc)
+    assert [e["phase"] for e in events] == ["done"]
+    assert events[0]["scan"]["checks"] == send(client, doc, ai="auto").json()["checks"]
+    events = stream(invoice("printing", heading=("Line extension", "Job", "Per copy", "Copies")))
+    assert [e["phase"] for e in events] == ["pending", "done"]
+    assert not events[0]["scan"]["line_items"] and "local_ai" in events[1]["scan"]["timings_ms"]
+    assert len(events[1]["scan"]["line_items"]) == 3
+    assert stream(b"%PDF- broken")[0]["phase"] == "error"
+    delay = 2
+    monkeypatch.setattr(workers, "INTERACTIVE_SECONDS", 0.05)
+    events = stream(invoice("printing", heading=("Line extension", "Job", "Per copy", "Copies")))
+    assert [e["phase"] for e in events] == ["pending", "timeout"]
+    assert events[0]["scan"]["coverage"]["gaps"]
+    assert stream(doc)[0]["phase"] == "done"

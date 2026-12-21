@@ -1,6 +1,7 @@
 """Local SDK entry point. Load an OCR runtime only when selectable text is insufficient."""
 
-from collections.abc import Iterator
+import logging
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from importlib.metadata import version
 from itertools import chain
@@ -11,7 +12,7 @@ from typing import Literal
 
 from .errors import DocumentLimitError, EngineUnavailableError, InvalidDocumentError
 from .extract.classify import statement_route
-from .extract.invoice import extract_invoice
+from .extract.invoice import PageLayouts, extract_invoice
 from .extract.relations import link_tables
 from .extract.statement import extract_statement
 from .ingest.native import NativePage, native_pages, read_document
@@ -39,6 +40,7 @@ class DocumentScanner:
         self,
         *,
         offline: bool = True,
+        ai: Literal["off", "auto"] = "off",
         max_pages: int = 10,
         max_bytes: int = 15_000_000,
         ocr: str | OcrEngine | None = None,
@@ -50,6 +52,9 @@ class DocumentScanner:
             raise ValueError("max_pages must be between 1 and 10")
         if type(max_bytes) is not int or max_bytes <= 0:
             raise ValueError("max_bytes must be positive")
+        if ai not in ("off", "auto"):
+            raise ValueError("ai must be off or auto")
+        self._ai = ai
         self.max_pages = max_pages
         self.max_bytes = max_bytes
         self._ocr = ocr
@@ -72,6 +77,7 @@ class DocumentScanner:
         document_type: Literal["auto", "invoice", "bank_statement"] = "auto",
         locale: str | None = None,
         rotation: int | None = None,
+        _preview: Callable[[ScanResult], None] | None = None,
     ) -> ScanResult:
         """Rotation overrides automatic orientation in clockwise degrees on OCR pages."""
         if document_type not in ("auto", "invoice", "bank_statement"):
@@ -89,6 +95,7 @@ class DocumentScanner:
         evidence: dict[int, tuple[float, dict[BoundingBox, float]]] = {}
 
         unreadable: set[int] = set()
+        statement = document_type == "bank_statement"
 
         def recognize(number: int, native: NativePage | None = None) -> OcrPage:
             before = perf_counter()
@@ -102,7 +109,13 @@ class DocumentScanner:
             if region:
                 transform = replace(transform, region=region)
             ready = perf_counter()
-            words = engine.recognize(corrected)
+            try:
+                words = engine.recognize(corrected)
+            except EngineUnavailableError:
+                # Preserve the other invoice pages if a later OCR pass fails.
+                if number == 1 or statement:
+                    raise
+                words = []
             if not any(word.text.strip() for word in words):
                 unreadable.add(number)
             page = OcrPage(number, words, transform, native)
@@ -141,27 +154,108 @@ class DocumentScanner:
         items: tuple[dict[str, Field | None], ...] = ()
         transactions: tuple[dict[str, Field | None], ...] = ()
         tables: tuple[Table, ...] = ()
+        assistant = None
+        if not statement and self._ai == "auto":
+            from .mapping import Assistant
+
+            assistant = Assistant()
         if statement:
             pages, fields, transactions, warnings = extract_statement(documents, locale)
         else:
-            pages, fields, items, warnings, tables = extract_invoice(documents, locale, times)
+            # Keep the word maps only in opt-in mode. A verified column remap can
+            # re-project rows without reading the PDF or invoking OCR a second time.
+            layouts: PageLayouts | None = {} if assistant else None
+            saved = list(documents) if assistant else []
+            pages, fields, items, warnings, tables = extract_invoice(
+                saved if assistant else documents, locale, times, layouts=layouts
+            )
         extracted = perf_counter()
         times["extract"] = max(
             0.0,
             (extracted - extracting) * 1000
             - sum(value for key, value in times.items() if key != "read"),
         )
+        proposal = None
+        linked_tables: tuple[Table, ...] | None = None
+        links = link_tables(())
+
+        def snapshot() -> ScanResult:
+            nonlocal linked_tables, links
+            linking = perf_counter()
+            if tables is not linked_tables:
+                links = link_tables(tables)
+                linked_tables = tables
+            times["link"] = (perf_counter() - linking) * 1000
+            result = ScanResult(
+                document_type="bank_statement" if statement else "invoice",
+                transactions=transactions,
+                warnings=warnings,
+                pages=pages,
+                tables=tables,
+                storage_proposal=proposal,
+                coverage=None if statement else coverage(items, tables, checks, warnings, fields),
+                links=links,
+                fields=fields,
+                line_items=items,
+                checks=checks,
+                review_reasons=reasons,
+                engine_versions=engines,
+                timings_ms=times,
+            )
+            result.timings_ms["total"] = (perf_counter() - started) * 1000
+            return result
+
         if statement:
             checks, reasons = validate_statement(fields, transactions, warnings)
         else:
-            checks, reasons = validate_invoice(fields, items, tables)
-        times["validate"] = (perf_counter() - extracted) * 1000
-        if evidence and not statement:
             for page_info in pages:
                 if page_info.number in unreadable or (
                     page_info.method == "ocr" and not evidence[page_info.number][1]
                 ):
                     warnings += (f"page_{page_info.number}_no_readable_text",)
+            checks, reasons = validate_invoice(fields, items, tables, proposal, warnings)
+            if assistant and not unreadable:
+                from .interpret import propose
+
+                clause = assistant.collect(fields, items, tables, checks)
+                if _preview and assistant.questions:
+                    _preview(snapshot())
+                route = assistant.select()
+                status = assistant.status
+                if route == "column":
+                    remapped = extract_invoice(saved, locale, {}, assistant.recover, layouts)
+                    if assistant.verified:
+                        pages, fields, items, warnings, tables = remapped
+                elif route == "condition" and assistant.choice == "A":
+                    assistant.verified = "condition"
+                elif route == "tariff":
+                    assistant.tariff(fields)
+                elif route == "storage" and clause:
+                    before_ai = perf_counter()
+                    proposal, status = propose(clause)
+                    assistant.elapsed = (perf_counter() - before_ai) * 1000
+                if route:
+                    times["local_ai"] = assistant.elapsed
+                    if status in ("local_ai_verified", "local_ai_unverified"):
+                        engines["llama_cpp"] = "Qwen2.5-1.5B-Instruct-Q4_K_M"
+                    if assistant.verified:
+                        status = "local_ai_mapped_" + assistant.verified
+                    if not proposal:
+                        warnings += (status,)
+                    logging.getLogger(__name__).info(
+                        "local_ai route=%s outcome=%s elapsed_ms=%.1f",
+                        route,
+                        status,
+                        assistant.elapsed,
+                    )
+                    if assistant.verified or proposal:
+                        checks, reasons = validate_invoice(
+                            fields, items, tables, proposal, warnings
+                        )
+                elif assistant.rejected:
+                    warnings += ("local_ai_unverified",)
+        times["validate"] = max(0.0, (perf_counter() - extracted) * 1000 - times.get("local_ai", 0))
+        if evidence and not statement:
             retries = 0
             seen: set[tuple[int, BoundingBox]] = set()
             targets = [
@@ -199,20 +293,4 @@ class DocumentScanner:
                 checks += (check,)
                 if check.outcome != "pass":
                     reasons += (f"ocr_{key}_unresolved",)
-        result = ScanResult(
-            document_type="bank_statement" if statement else "invoice",
-            transactions=transactions,
-            warnings=warnings,
-            pages=pages,
-            tables=tables,
-            coverage=None if statement else coverage(items, tables, checks, warnings, fields),
-            links=link_tables(tables),
-            fields=fields,
-            line_items=items,
-            checks=checks,
-            review_reasons=reasons,
-            engine_versions=engines,
-            timings_ms=times,
-        )
-        result.timings_ms["total"] = (perf_counter() - started) * 1000
-        return result
+        return snapshot()

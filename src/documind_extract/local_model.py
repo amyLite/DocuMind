@@ -1,4 +1,4 @@
-"""Install Qwen explicitly during setup. Document processing never runs this module."""
+"""Install Qwen explicitly during setup. Scans use only the local path and integrity check."""
 
 import hashlib
 import shutil

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { test, expect } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { readFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 
@@ -346,3 +346,189 @@ test('schedule component corrections, cross-table evidence and included transfer
   await expect(page.getByText('Page 2 of 6', { exact: true })).toBeVisible()
   await expect(page.getByTestId('highlight')).toBeVisible()
 })
+
+test('shipment terms open the correct amount when local AI is enabled', async ({ page }) => {
+  const buffer = execFileSync('python', ['-c',
+    "import sys; sys.path.insert(0, '../..'); from benchmarks.shipment_samples import shipment_invoice; sys.stdout.buffer.write(shipment_invoice())",
+  ])
+  await page.getByRole('button', { name: 'Help', exact: true }).click()
+  await page.getByRole('checkbox', { name: /local Qwen/ }).check()
+  await page.getByRole('button', { name: 'Got it' }).click()
+  await page.locator('input[type=file]').setInputFiles({ name: 'shipments.pdf', mimeType: 'application/pdf', buffer })
+  await expect(page.getByText('8 of 8 rows individually checked')).toBeVisible()
+  await page.getByRole('button', { name: 'Checks', exact: true }).click()
+  await expect(page.getByText(/Qwen was enabled/)).toBeVisible()
+  await page.locator('.check.fail').filter({ hasText: 'Line R2 · Storage allowance' }).click()
+  await expect(page.getByRole('group', { name: 'Mismatch calculation' })).toContainText('USD 42.00')
+  await expect(page.getByLabel('Edit Amount', { exact: true })).toHaveValue('70.00')
+  await page.getByRole('button', { name: 'Use calculated amount' }).click()
+  await page.getByRole('button', { name: 'Apply', exact: true }).click()
+  await page.getByRole('button', { name: 'Checks', exact: true }).click()
+  await expect(page.locator('.check.pass').filter({ hasText: 'Line R2' })).toHaveCount(1)
+})
+
+test('lot evidence and local versus corrected balance survive a draft edit', async ({page}) => {
+  const buffer = execFileSync('python', ['-c',
+    'import sys; from benchmarks.billing_samples import invoice; sys.stdout.buffer.write(invoice())'],
+    {cwd: resolve('../..')})
+  await page.locator('input[type=file]').setInputFiles({name: 'test.pdf', mimeType: 'application/pdf', buffer})
+  await expect(page.getByLabel('Recalculated payable')).toContainText('USD 700.00')
+  await expect(page.getByLabel('Recalculated payable')).toContainText('overstated by USD 104.00')
+  await page.getByRole('button',{name:'Line items',exact:false}).first().click()
+  const freight=page.locator('[data-field="freight"] .cellbutton').first()
+  await freight.focus()
+  await expect(page.getByRole('group', {name: 'Mismatch calculation'})).toContainText('USD 220.00')
+  await freight.press('Enter')
+  const calc=page.getByRole('group',{name:'Mismatch calculation'})
+  await expect(calc).toContainText('USD 220.00')
+  await calc.getByText('Bill kg · Page 2').click()
+  await expect(page.getByTestId('highlight')).toBeVisible()
+  await calc.getByText('Contract · Page 6').click()
+  await calc.getByText('Use calculated amount').click()
+  await page.getByRole('button',{name:'Apply',exact:true}).click()
+  await expect(freight).toContainText('220.00')
+  await freight.click()
+  await page.getByText('Reset',{exact:true}).click()
+  await expect(freight).toContainText('240.00')
+  const timings = await page.evaluate(() =>
+    ['review-ready', 'review-render'].map(name => performance.getEntriesByName(name)[0]?.duration),
+  )
+  expect(timings.every(ms => ms >= 0)).toBe(true)
+  test.info().annotations.push({type: 'review timings (ms)', description: JSON.stringify(timings)})
+})
+
+test('a coverage gap alone does not rescan an invoice with Qwen enabled', async ({page}) => {
+  await page.getByRole('button', {name: 'Help', exact: true}).click()
+  await page.getByLabel(/Use local Qwen/).check()
+  await page.getByText('Got it').click()
+  let count = 0
+  page.on('request', request => { if (request.url().endsWith('/v1/scan')) count++ })
+  await page.locator('input[type=file]').setInputFiles(fixture('conflict.pdf'))
+  await expect(page.getByText('Invoice total mismatch')).toBeVisible()
+  await expect(page.getByRole('button', {name:'Export'})).toBeEnabled()
+  expect(count).toBe(1)
+})
+
+// Delay only the final NDJSON record. Keep the actual upload, eligibility
+// decision and preliminary response intact.
+async function holdFinalRecord(page: Page) {
+  await page.evaluate(() => {
+    const original = window.fetch
+    window.fetch = async (...args) => {
+      const response = await original(...args)
+      if (!response.headers.get('content-type')?.includes('application/x-ndjson')) return response
+      const delayed = response.body!.pipeThrough(new TextDecoderStream()).pipeThrough(
+        new TransformStream<string, string>({
+          async transform(chunk, controller) {
+            for (const line of chunk.split(/(?<=\n)/)) {
+              if (line.startsWith('{"phase":"done"')) await new Promise(resolve => setTimeout(resolve, 7000))
+              controller.enqueue(line)
+            }
+          },
+        }),
+      ).pipeThrough(new TextEncoderStream())
+      return new Response(delayed, { headers: response.headers })
+    }
+  })
+}
+
+function eligibleInvoice() {
+  const buffer = execFileSync('python', ['-c',
+    'import sys; from benchmarks.layout_samples import grid; ' +
+    'sys.stdout.buffer.write(grid(("Work narrative","Qty","Rate","Extended billing"),' +
+    '(("Valve","2","10.00","20.00"),("Bolt","5","20.00","100.00")),total="130.00"))'],
+    {cwd: resolve('../..')})
+  return {name: 'unclear.pdf', mimeType: 'application/pdf', buffer}
+}
+
+test('editing preliminary results prevents a late AI replacement', async ({page}) => {
+  await page.getByRole('button', {name: 'Help',exact:true}).click()
+  await page.getByLabel(/Use local Qwen/).check()
+  await page.getByText('Got it').click()
+  await holdFinalRecord(page)
+  await page.locator('input[type=file]').setInputFiles(eligibleInvoice())
+  await expect(page.getByText(/Preliminary results ·/)).toBeVisible()
+  await expect(page.getByRole('button', {name:'Export'})).toBeDisabled()
+  await page.getByText('Invoice total mismatch').click()
+  await page.getByLabel('Edit Total', {exact:true}).fill('120.00')
+  await expect(page.getByText(/stopped for your edit/)).toBeVisible()
+  await page.getByRole('button', {name:'Apply',exact:true}).click()
+  await expect(page.getByText('Invoice total mismatch')).toHaveCount(0)
+})
+
+test('a slow optional scan times out with the original checks still visible', async ({ page }) => {
+  await page.getByRole('button', { name: 'Help', exact: true }).click()
+  await page.getByLabel(/Use local Qwen/).check()
+  await page.getByText('Got it').click()
+  let count = 0
+  page.on('request', request => { if (request.url().endsWith('/v1/scan')) count++ })
+  await holdFinalRecord(page)
+  await page.locator('input[type=file]').setInputFiles(eligibleInvoice())
+  await expect(page.getByText(/Preliminary results ·/)).toBeVisible()
+  await expect(page.getByText(/Local check timed out/)).toBeVisible({ timeout: 8000 })
+  await expect(page.getByText('Invoice total mismatch')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Export' })).toBeEnabled()
+  expect(count).toBe(1)
+})
+
+test('agreement review separates multiplication from charge and total', async ({page}) => {
+  const buffer = execFileSync('python', ['-c',
+    'import sys; from benchmarks.unseen_samples import invoice; sys.stdout.buffer.write(invoice("consulting"))'],
+    {cwd: resolve('../..')})
+  await page.locator('input[type=file]').setInputFiles({name:'service.pdf', mimeType:'application/pdf',buffer})
+  await expect(page.getByLabel('Recalculated invoice total')).toContainText('USD 380.00')
+  await page.getByRole('button',{name:'Checks', exact:true}).click()
+  await expect(page.getByText('Arithmetic · 3/3 tested · 0 failed · 0 unresolved')).toBeVisible()
+  const mismatch = page.locator('.check.fail').filter({hasText:'Billing condition 1'})
+  await mismatch.focus()
+  await mismatch.press('Enter')
+  const calc = page.getByRole('group',{name:'Mismatch calculation'})
+  await expect(calc).toContainText('USD 160.00')
+  await calc.getByText('Contract · Page 1').click()
+  await expect(page.getByTestId('highlight')).toBeVisible()
+  await calc.getByText('Use calculated amount').click()
+  await page.getByRole('button',{name:'Apply',exact:true}).click()
+  await expect(page.getByLabel('Recalculated invoice total')).toHaveCount(0)
+})
+
+test('clearing a pending check keeps the next invoice separate', async ({page}) => {
+  await page.getByRole('button', {name: 'Help', exact:true}).click()
+  await page.getByLabel(/Use local Qwen/).check()
+  await page.getByText('Got it').click()
+  await holdFinalRecord(page)
+  await page.locator('input[type=file]').setInputFiles(eligibleInvoice())
+  await expect(page.getByText(/Preliminary results ·/)).toBeVisible()
+  await page.getByRole('button', {name: 'Clear session'}).click()
+  await page.getByRole('button', {name: 'Help', exact:true}).click()
+  await page.getByLabel(/Use local Qwen/).uncheck()
+  await page.getByText('Got it').click()
+  await page.locator('input[type=file]').setInputFiles(fixture('conflict.pdf'))
+  await page.getByText('Invoice total mismatch').click()
+  await expect(page.getByLabel('Edit Total', { exact:true })).toHaveValue('1850.00')
+  await expect(page.getByRole('button', {name:'Export'})).toBeEnabled()
+})
+
+for (const [source, title, amount, evidence] of [
+  ['invoice', 'Line L1 · Multiplication', 'USD 240.00', /Charge detail · Page 1/i],
+  ['rollup', 'Sheet 1 · Carried subtotal', 'USD 120.00', /Section subtotal · Page 1/i],
+] as const) {
+  test(`review the original evidence for ${title}`, async ({ page }) => {
+    const buffer = execFileSync('python', ['-c',
+      `import sys; from benchmarks.progressive_samples import ${source}; sys.stdout.buffer.write(${source}())`],
+      { cwd: resolve('../..') })
+    await page.locator('input[type=file]').setInputFiles({ name: 'charges.pdf', mimeType: 'application/pdf', buffer })
+    const checks = page.getByRole('button', { name: 'Checks', exact: true })
+    await checks.click()
+    const mismatch = page.locator('.check.fail').filter({ hasText: title })
+    await mismatch.click()
+    const calc = page.getByRole('group', { name: 'Mismatch calculation' })
+    await expect(calc).toContainText(amount)
+    await calc.getByRole('button', { name: evidence }).click()
+    await expect(page.getByTestId('highlight')).toBeVisible()
+    await calc.getByText('Show printed amount').click()
+    await calc.getByText('Use calculated amount').click()
+    await page.getByRole('button', { name: 'Apply', exact: true }).click()
+    await checks.click()
+    await expect(page.locator('.check.pass').filter({ hasText: title })).toBeVisible()
+  })
+}

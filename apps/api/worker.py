@@ -13,10 +13,22 @@ from documind_extract import (
 
 def main() -> int:
     logging.disable(logging.CRITICAL)
-    scanner = DocumentScanner(ocr="rapidocr" if sys.argv[3] == "ocr" else None)
+    stream = sys.argv[4:] == ["stream"]
+
+    def preview(scan):
+        sys.stdout.buffer.write(scan.model_dump_json().encode() + b"\n")
+        sys.stdout.buffer.flush()
+
+    scanner = DocumentScanner(
+        ai="auto" if stream else sys.argv[4] if len(sys.argv) > 4 else "off",
+        ocr="rapidocr" if sys.argv[3] == "ocr" else None,
+    )
     try:
         result = scanner.scan(
-            sys.stdin.buffer.read(), document_type=sys.argv[1], locale=sys.argv[2] or None
+            sys.stdin.buffer.read(),
+            document_type=sys.argv[1],
+            locale=sys.argv[2] or None,
+            _preview=preview if stream else None,
         )
     except DocumentLimitError:
         return 13
@@ -24,7 +36,9 @@ def main() -> int:
         return 22
     except EngineUnavailableError:
         return 53
-    sys.stdout.buffer.write(result.model_dump_json().encode())
+    # An already-running server can still invoke the previous worker interface.
+    exclude = {"storage_proposal"} if len(sys.argv) == 4 else set()
+    sys.stdout.buffer.write(result.model_dump_json(exclude=exclude).encode())
     return 0
 
 

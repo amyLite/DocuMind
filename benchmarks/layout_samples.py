@@ -204,7 +204,9 @@ def consolidated(
     return out.getvalue()
 
 
-def grid(headers: tuple[str, ...], rows: tuple[tuple[str, ...], ...]) -> bytes:
+def grid(
+    headers: tuple[str, ...], rows: tuple[tuple[str, ...], ...], *, total: str = "120.00"
+) -> bytes:
     out = BytesIO()
     pdf = Canvas(out, pagesize=(650, 810), invariant=True)
     pdf.drawString(25, 770, "Invoice ID: Z-900")
@@ -216,6 +218,6 @@ def grid(headers: tuple[str, ...], rows: tuple[tuple[str, ...], ...]) -> bytes:
             pdf.drawString(25 + j * 600 / len(headers), 610 - i * 34, value)
     pdf.drawString(25, 190, "Subtotal 120.00")
     pdf.drawString(25, 165, "Tax 0.00")
-    pdf.drawString(25, 140, "Invoice total 120.00")
+    pdf.drawString(25, 140, "Invoice total " + total)
     pdf.save()
     return out.getvalue()

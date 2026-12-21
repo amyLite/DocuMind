@@ -148,6 +148,14 @@ class Coverage(_Contract):
     gaps: tuple[NonEmpty, ...] = ()
 
 
+class StorageProposal(_Contract):
+    """Untrusted local interpretation of terms_storage. Recheck the source on every review."""
+
+    free_days: Annotated[str, SchemaField(pattern=r"^[0-9]{1,3}$")]
+    daily_rate: DecimalString
+    cap: DecimalString
+
+
 class ScanResult(_Contract):
     """Completed extraction. Missing fields use null instead of fabricated evidence."""
 
@@ -161,6 +169,7 @@ class ScanResult(_Contract):
     transactions: tuple[dict[NonEmpty, Field | None], ...] = ()
     tables: tuple[Table, ...] = ()
     links: tuple[TableLink, ...] = ()
+    storage_proposal: StorageProposal | None = None
     coverage: Coverage | None = None
     checks: tuple[Check, ...] = ()
     warnings: tuple[NonEmpty, ...] = ()

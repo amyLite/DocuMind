@@ -62,6 +62,7 @@ _SUMMARY_PHRASES = "|".join(re.escape(label) for phrases in ALIASES.values() for
 _STOP = re.compile(
     rf"^(?:{_SUMMARY_PHRASES})(?: *:| +(?:[A-Z]{{3}} *)?[-+−($€£0-9])|"
     rf"^(?:{'|'.join(LABELS.values())})(?:$| *:| +(?:[A-Z]{{3}} *)?[-+−($€£0-9])"
+    r"|^(?:schedule|section) +[\w.-]+ +(?:/|[-–:]|subtotal) +"
     r"|^(?:terms|notes?|thank you|(?:payment|bank|remittance|order) details)\b"
     r"|^(?:page +[0-9]+ +(?:sub ?)?total|cumulative +sub ?total|sub ?total, +pages?)\b",
     re.I,
@@ -70,6 +71,9 @@ _PAGE_MARKER = re.compile(
     r"^(?:page [0-9]+|continued (?:on|from) page|(?:balance )?(?:carried|brought) forward)\b", re.I
 )
 _MONEY = {
+    "base",
+    "screen",
+    "screening",
     "handling",
     "transfer",
     "storage",

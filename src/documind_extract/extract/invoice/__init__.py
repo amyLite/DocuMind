@@ -2,7 +2,8 @@
 
 import re
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
+from dataclasses import replace
 from decimal import Decimal
 from time import perf_counter
 
@@ -11,9 +12,9 @@ from ...ingest.geometry import rows
 from ...ocr.page import SearchPage
 from ...schemas import Field, Page, Span, Table
 from ..classify import is_statement
-from ..layout import segment
-from ..tables import discover_tables
-from . import cargo, details, header, sections, totals
+from ..layout import Sections, segment
+from ..tables import Grid, discover_tables
+from . import cargo, conditions, details, evidence, header, sections, totals
 from .items import InvoiceTable, Item, _columns
 
 
@@ -28,10 +29,11 @@ def _normalize(
         key in totals.LABELS
         or totals.PAGE_SUBTOTAL.fullmatch(key)
         or sections.SCHEDULE_AMOUNT.fullmatch(key)
+        or sections.SECTION_MONEY.fullmatch(key)
     ):
         amount, code = totals.parse_amount(span.raw, currency)
         return Field(**evidence, kind="money", value=amount, currency=code or currency)
-    if key in ("issue_date", "due_date", "po_date", "delivery_date"):
+    if key in ("issue_date", "due_date", "po_date", "delivery_date", "valid_from", "valid_through"):
         return Field(**evidence, kind="date", value=header.parse_date(span.raw, locale))
     if key == "currency":
         code = span.raw.upper()
@@ -59,12 +61,20 @@ def _resolve(
     return primary
 
 
+PageLayouts = dict[int, tuple[Sections, list[Grid]]]
+
+
 def extract_invoice(
-    pages: Iterable[SearchPage], locale: str | None, timings: dict[str, float]
+    pages: Iterable[SearchPage],
+    locale: str | None,
+    timings: dict[str, float],
+    recover: Callable[[Grid], None] | None = None,
+    layouts: PageLayouts | None = None,
 ) -> tuple[
     tuple[Page, ...], dict[str, Field | None], tuple[Item, ...], tuple[str, ...], tuple[Table, ...]
 ]:
     observations: details.Observations = {key: [] for key in (*header.LABELS, *totals.LABELS)}
+    clauses: list[tuple[Span, ...]] = []
     footers: list[Span] = []
     table = InvoiceTable()
     grids_seen: list[Table] = []
@@ -73,22 +83,47 @@ def extract_invoice(
     is_invoice = False
     for page in pages:
         before = perf_counter()
-        regions = segment(list(rows(page.table_words())))
+        if layouts is not None and page.number in layouts:
+            regions, cached = layouts[page.number]
+            grids = [replace(g) for g in cached]
+        else:
+            regions = segment(list(rows(page.table_words())))
+            grids = sections.classify(
+                discover_tables(evidence.table_region(regions.body)), regions.body
+            )
+            if layouts is not None:
+                layouts[page.number] = (regions, grids)
         layout = regions.body
-        grids = sections.classify(discover_tables(layout))
+        if recover:
+            for grid in grids:
+                recover(grid)
         grids_seen.extend(g.table for g in grids)
         additions: details.Observations = defaultdict(list)
+        sections.metadata(layout, additions)
+        evidence.ledger_metadata(layout, grids, additions)
+        if evidence.invoice_evidence(layout, grids, additions):
+            is_invoice = True
         sections.sidebar(regions.sidebar, additions)
         skip = sections.term_lines(regions, grids, additions)
+        skip.update(evidence.numbered_terms(layout, additions))
+        skip.update(evidence.collect(layout, grids, additions, page.number))
         if grids or regions.sidebar:
             sections.financial(layout, additions, page.number)
         # Preserve the continuation parser for ordinary invoices. A new grid
         # with independent headings takes precedence over inherited columns.
         consumed = set(skip)
         cursor = 0
+        previous = 0
+        scoped = False
         for grid in grids:
+            context = sections.shipment(layout, previous, grid, additions)
+            previous = grid.end
+            scoped |= context is not None
             if grid.table.role == "charges" and (
-                not sections.specialized(grid.table) and _columns(layout[grid.start])
+                not grid.mapped
+                and context is None
+                and not sections.specialized(grid.table)
+                and _columns(layout[grid.start])
             ):
                 continue
             if grid.table.role == "unclassified":
@@ -100,7 +135,16 @@ def extract_invoice(
             if grid.table.role == "summary":
                 sections.summary_fields(grid.table, additions)
             if grid.table.role == "charges":
-                table.records.extend(sections.project(grid.table))
+                for record in sections.project(grid.table, grid.mapped):
+                    if context:
+                        for original, canonical in (
+                            ("charge", "description"),
+                            ("id", "line_number"),
+                        ):
+                            if original in record and canonical not in record:
+                                record[canonical] = record.pop(original)
+                        record.update(context)
+                    table.records.append(record)
             consumed.update(range(grid.start, grid.end))
             cursor = grid.end
         if not skip and not cursor:
@@ -110,6 +154,10 @@ def extract_invoice(
             consumed.update(indices[i] for i in table.read(page, [layout[i] for i in indices]))
         grouped = perf_counter()
         timings["layout"] = timings.get("layout", 0.0) + (grouped - before) * 1000
+        conditions.discover(
+            [line for i, line in enumerate(layout) if i not in consumed] + regions.footer, clauses
+        )
+        conditions.discover(regions.sidebar, clauses)
         extra, footer = details.discover(layout + regions.footer, consumed, weak)
         if re.search(
             r"\b(?:air waybill|AWB|(?:PO|purchase order) billing terms)\b", page.text, re.I
@@ -127,6 +175,8 @@ def extract_invoice(
             ):
                 extra.pop(redundant, None)
             cargo.discover(layout, extra)
+            if scoped:
+                extra.pop(f"page_{page.number}_air_waybill", None)
         for key, additional in additions.items():
             extra.setdefault(key, []).extend(additional)
         footers.extend(footer)
@@ -145,6 +195,20 @@ def extract_invoice(
                     continue
                 target = observations.setdefault(key, [])
                 for span in spans:
+                    if key in ("fees", "discount") and any(
+                        layout[i][0].box[1] < span.bbox[3] and span.bbox[1] < layout[i][0].box[3]
+                        for i in skip
+                    ):
+                        continue
+                    if key in ("fees", "discount") and any(
+                        g.table.role == "charges"
+                        and g.start < i < g.end
+                        and layout[i][0].box[1] < span.bbox[3]
+                        and span.bbox[1] < layout[i][0].box[3]
+                        for g in grids
+                        for i in range(g.start + 1, g.end)
+                    ):
+                        continue
                     if key in ("fees", "discount") and any(
                         word.span.source == span.source and word.span.bbox == span.bbox
                         for i in consumed
@@ -185,6 +249,23 @@ def extract_invoice(
             values.sort(key=lambda parts: parts[0] in weak)
             if values[0][0] in weak:
                 warnings.append(f"approximate_{key}_label")
+    # A dated register uses one numeric date convention. Infer it only when
+    # exactly one locale parses every printed window and invoice date.
+    if locale is None and observations.get("valid_from"):
+        dates = [
+            parts[0].raw
+            for key in ("valid_from", "valid_through", "issue_date", "due_date")
+            for parts in observations.get(key, [])
+        ]
+        choices = [
+            mode
+            for mode in ("en-GB", "en-US")
+            if all(header.parse_date(raw, mode) for raw in dates)
+        ]
+        if len(choices) == 1:
+            locale = choices[0]
+    for number, clause_spans in enumerate(clauses, 1):
+        observations[f"condition_{number}"] = [clause_spans]
     fields = {key: _resolve(key, values, currency, locale) for key, values in observations.items()}
     paid = fields.get("amount_paid")
     if paid and fields.get("advance_label") and isinstance(paid.value, Decimal):

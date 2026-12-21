@@ -3,10 +3,15 @@
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 
 from ..extract.invoice.totals import PAGE_SUBTOTAL, decimal_places
-from ..schemas import Check, Table
+from ..schemas import Check, StorageProposal, Table
+from .billing import Billing, applicable
 from .cargo import CargoChecks
 from .common import Item, compare, money
+from .conditions import verify_conditions
+from .extensions import extensions
 from .schedules import Schedules, reconcile, summary_amount
+from .shipments import Shipments
+from .tariff import Tariff, reconcile_sheets
 
 REQUIRED = ("invoice_id", "supplier", "issue_date", "currency", "total")
 
@@ -29,6 +34,14 @@ def _adjustments(
         else:
             base += value
             basis += " + fees"
+    if not line:
+        for key, cell in row.items():
+            if key.startswith("adjustment_"):
+                adjustment = money(cell, currency)
+                if adjustment is None:
+                    return None, basis
+                base += adjustment
+                basis += " + signed " + key.removeprefix("adjustment_").upper()
     return base, basis
 
 
@@ -84,13 +97,22 @@ def _item_checks(
     currency: str | None,
     reasons: list[str],
     tables: tuple[Table, ...],
+    proposal: StorageProposal | None,
 ) -> list[Check]:
     checks = []
     quantum = Decimal(1).scaleb(-decimal_places(currency))
     cargo = CargoChecks(fields, currency, quantum)
     schedules = Schedules(fields, items, tables, currency, quantum)
+    shipments = (
+        Shipments(fields, items, tables, currency, quantum, proposal)
+        if any(k.startswith("shipment_") and k.endswith("_subtotal") for k in fields)
+        else None
+    )
+    tariff = Tariff(fields, items, currency, quantum)
+    checks.extend(tariff.settlement())
     amounts = []
     by_page: dict[int, list[Decimal | None]] = {}
+    inline = extensions(fields, items, currency, quantum)
     for index, row in enumerate(items, 1):
         amount = money(row.get("amount"), currency)
         net = money(row.get("net_amount"), currency)
@@ -110,7 +132,13 @@ def _item_checks(
         unclear_tax = "tax" in row and "net_amount" not in row
         if unclear_tax:
             reasons.append(f"item_{index}_unclear_tax_basis")
-        if schedule_checks := schedules.check(index, row):
+        scoped = shipments is not None and "shipment" in row
+        contract = shipments.check(index, row) if scoped and shipments else None
+        if scoped:
+            checks.append(contract or Check(id=f"item_{index}_billing_terms", outcome="unknown"))
+        elif tariff_check := tariff.check(index, row):
+            checks.append(tariff_check)
+        elif schedule_checks := schedules.check(index, row):
             checks.extend(schedule_checks)
         elif rule := cargo.check(index, row, reasons):
             checks.append(rule)
@@ -134,6 +162,8 @@ def _item_checks(
                     basis,
                 )
             )
+        elif index in inline:
+            checks.append(inline[index])
         value = net if "net_amount" in row and not fields.get("tax_included") else amount
         if amount is None or unclear_tax:
             value = None
@@ -164,6 +194,13 @@ def _item_checks(
                     f"Sum of line items on page {match[1]}",
                 )
             )
+    if shipments:
+        checks.extend(shipments.reconcile())
+        if sum(map(len, shipments.groups.values())) != len(items):
+            reasons.append("unassigned_shipment_rows")
+        return checks
+    if summaries := reconcile_sheets(fields, tables, currency, page_totals):
+        return checks + summaries
     if any(t.role == "summary" for t in tables):
         if set(page_totals) != set(by_page):
             reasons.append("missing_schedule_subtotal")
@@ -193,7 +230,13 @@ def _item_checks(
 
 
 def validate_invoice(
-    fields: Item, items: tuple[Item, ...] = (), tables: tuple[Table, ...] = ()
+    fields: Item,
+    items: tuple[Item, ...] = (),
+    tables: tuple[Table, ...] = (),
+    proposal: StorageProposal | None = None,
+    warnings: tuple[str, ...] = (),
+    *,
+    billing_history: list[Billing] | None = None,
 ) -> tuple[tuple[Check, ...], tuple[str, ...]]:
     reasons = ["uncalibrated_policy"]
     for key, field in fields.items():
@@ -208,7 +251,29 @@ def validate_invoice(
         context.prec = 50
         checks = _invoice_checks(fields, currency, reasons, tables)
         checks.extend(reconcile(fields, tables, currency))
-        if items:
-            checks.extend(_item_checks(items, fields, currency, reasons, tables))
-    reasons.extend(f"{check.id}_mismatch" for check in checks if check.outcome == "fail")
+        if applicable(fields, items):
+            billing = Billing(
+                fields, items, tables, currency, billing_history[0] if billing_history else None
+            )
+            if billing_history is not None:
+                billing_history[:] = [billing]
+            checks = [c for c in checks if c.id != "payment_balance"]
+            checks.extend(billing.checks)
+            checks.extend(
+                billing.settlement(any(w.endswith("_no_readable_text") for w in warnings))
+            )
+        elif items:
+            checks.extend(_item_checks(items, fields, currency, reasons, tables, proposal))
+        verify_conditions(fields, items, tables, currency, checks, warnings)
+    if any(w.endswith("_no_readable_text") for w in warnings):
+        reasons.append("incomplete_ocr")
+        checks = [
+            Check(id=c.id, outcome="unknown") if c.id in {"items_sum", "page_subtotals_sum"} else c
+            for c in checks
+        ]
+    reasons.extend(
+        f"{check.id}_mismatch"
+        for check in checks
+        if check.outcome == "fail" and check.id not in {"corrected_payable", "corrected_total"}
+    )
     return tuple(checks), tuple(dict.fromkeys(reasons))

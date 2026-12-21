@@ -9,12 +9,14 @@ optional offline OCR. No API key is required.
 
 ## Architecture
 
-**M13 will add an optional local AI fallback for invoices.** When a billing term or
-relationship is unclear, DocuMind will ask Qwen to interpret the relevant
-text and table rows. Python will verify the evidence and calculate the amounts.
-The purple section shows the proposed M13 workflow. In **0.1.0a3**, the
-[installer](#install-documind-with-a-local-model) can set up Qwen, but scans
-run without it.
+**Phase 6 is in development in this checkout.** RapidOCR reads scanned pages. Python
+reconstructs tables, combines wording with row values to interpret unfamiliar
+headings, links shipments and checks charges. If you enable local
+AI, Qwen can suggest what an unfamiliar column or tariff heading means, or
+interpret a short service or storage clause. Python verifies each suggestion
+against the printed evidence and performs all calculations.
+The published **0.1.0a3** installer can set up Qwen, but that release does
+not invoke it during scans.
 
 ```mermaid
 flowchart TD
@@ -26,19 +28,22 @@ flowchart TD
     Mixed --> Evidence
     OCR --> Evidence
 
-    Evidence -->|Invoice| Rules["Group fields and tables<br/>Link records across pages<br/>Apply known rules"]
+    Evidence -->|Invoice| Signals["Check headings, billing labels,<br/>charge rows and totals together"]
+    Signals --> Rules["Separate measurements, charges and summaries<br/>Check headings against rows and terms"]
     Evidence -->|Bank statement| Statement["Read transactions and<br/>reconcile balances"]
 
-    Rules --> Route{"Unclear terms<br/>or links?"}
+    Rules --> First["Check arithmetic, service terms and totals separately"]
+    First --> Route{"Unresolved column<br/>or billing term?"}
     Route -->|No| Validate
-    Route -->|Yes, AI unavailable or off| Gap
-    Route -->|Yes, AI enabled| Context["M13 · Planned AI fallback<br/>Select relevant text and rows"]
-    Context --> LLM["Local LLM · Qwen2.5-1.5B<br/>Propose rules and links<br/>with source references"]
-    LLM --> Verify{"Valid structure<br/>and evidence?"}
-    Verify -->|Yes| Validate["Python checks amounts,<br/>payments and totals"]
-    Verify -->|No| Gap["Flag unresolved items<br/>for human review"]
+    Route -->|Unsupported, ambiguous or AI off| Gap
+    Route -->|Eligible and AI enabled| Preview["Show preliminary results in the app"]
+    Preview --> Context["Select candidate headings<br/>or one short clause"]
+    Context --> LLM["Local LLM · Qwen2.5-1.5B<br/>Suggest column roles, a tariff category<br/>or a billing interpretation"]
+    LLM --> Verify{"Does Python verify the mapping<br/>against printed rows or terms?"}
+    Verify -->|Yes| Validate["Link waybills and shipment records<br/>Check rates, amounts, payments and totals"]
+    Verify -->|No, timeout or unavailable| Gap["Flag unresolved items<br/>for human review"]
     Gap -->|Check supported items| Validate
-    Validate --> Coverage["Report discrepancies<br/>and coverage gaps"]
+    Validate --> Coverage["Report discrepancies, unreadable pages<br/>and checks missing evidence"]
     Coverage --> Result["JSON with evidence<br/>and check results"]
     Statement --> Result
     Result --> Review["Human review"]
@@ -56,13 +61,12 @@ flowchart TD
     class Review,Edit,Gap review
 ```
 
-For example, given “First two days free, then AED 75 per day, capped at AED 225,”
-Qwen would propose the free period, rate and cap. DocuMind would check those
-values and their scope against the source. For seven days in storage, Python
-would calculate `min((7 − 2) × 75, 225) = AED 225`. If the source is unclear,
-the charge stays unresolved for review.
+For example, a shipment has six days in storage. Its terms say “1 complimentary
+day followed by 14.00/day up to 42.00 per shipment.” Once the three values
+are verified, Python calculates `min((6 − 1) × 14, 42) = 42`. An ambiguous
+waybill, currency conflict or unsupported exception leaves the rule unresolved.
 
-[Current scan workflow](#application-workflow) · [M13 development plan](docs/phase-2.md#m13-local-ai-for-unresolved-invoice-terms)
+[Current scan workflow](#application-workflow) · [Phase 3 validation](docs/phase-3-results.md) · [Phase 4 wording and speed](docs/phase-4.md) · [Phase 5 evaluation](docs/phase-5-results.md)
 
 ## Choose an installation
 
@@ -77,7 +81,7 @@ runs from a checkout and requires a separate build.
 | SDK, CLI and optional Qwen runtime for experiments | `uvx --from documind-extract==0.1.0a3 documind-install` |
 
 Use a virtual environment for either pip command. Choose OCR if you need to
-read scanned pages. **Qwen does not run during document extraction or validation.**
+read scanned pages. **The PyPI commands above install 0.1.0a3.**
 The [model installer](#install-documind-with-a-local-model) sets up a separate
 environment and does not include OCR.
 
@@ -153,7 +157,7 @@ if scan.coverage:
 
 Table discovery uses text positions and alignment. Only recognized financial
 roles and explicit, supported terms drive calculations. An unclear rule or
-conflicting reference requires review. The SDK runs locally without an LLM.
+conflicting reference requires review. The SDK runs locally with AI off by default.
 
 On the sample above, both charges contribute to the subtotal. Neither row
 prints a quantity or a unit price, so the result reports **0 of 2** rows
@@ -165,17 +169,21 @@ individually checked. A passing subtotal alone cannot verify each price.
    enabled, process image-only pages or combine native text with a scanned
    region. An image that needs OCR raises `EngineUnavailableError` when no
    engine is configured.
-2. **Find the evidence.** Locate invoice fields, row amounts and reference
-   tables, or read statement transactions in order. Each observation retains
-   its page and position. Document types can also be specified explicitly.
-3. **Check the amounts.** Compare line calculations, totals, payments and
+2. **Find the evidence.** Cross-check unfamiliar invoice headings against
+   billing labels, charge tables or totals. Keep measurements, charges and
+   summary tables separate. Each observation retains its page and position.
+3. **Resolve unclear labels.** With [local AI enabled](#try-m13-from-this-checkout),
+   DocuMind can ask Qwen for one mapping. Verified mappings use the original
+   cells. An ambiguous answer leaves a gap for the reviewer.
+4. **Check the amounts.** Compare line calculations, totals, payments and
    supported billing rules, or reconcile statement balances. On invoices,
    the scanner can retry up to two uncertain OCR amounts using cropped
    images. Conflicting readings remain available for review.
-4. **Inspect the result.** The SDK and CLI return JSON-compatible data with
+5. **Inspect the result.** The SDK and CLI return JSON-compatible data with
    `status="review"`. Check failures, unknown outcomes and invoice coverage
-   gaps. A passing calculation can still use the wrong printed quantity.
-5. **Review and export.** Use [the browser](#review-a-mismatch) or
+   gaps. If OCR fails to read a later invoice page, inspect the partial
+   result. A passing calculation can still use the wrong printed quantity.
+6. **Review and export.** Use [the browser](#review-a-mismatch) or
    `review_document` to record corrections and rerun checks. The browser
    exports JSON with the original evidence or CSV rows for a spreadsheet.
 
@@ -209,6 +217,105 @@ If you already have the [standalone installer](docs/release.md), run
 Linux or macOS. It includes the SDK wheel and still needs internet access
 for dependencies and weights. From a developer checkout, `python3 install.py`
 sets up an editable installation in the project's `.venv`.
+
+### Try M13 from this checkout
+
+Run `python3 install.py` once for local AI, then activate the checkout's
+`.venv`. For image-only PDFs, PNGs or JPEGs, also install RapidOCR in that
+environment with `python -m pip install -e '.[ocr]'`. Restart an existing
+review server after installing OCR. Scanning never downloads a model.
+
+```python
+from documind_extract import DocumentScanner
+
+result = DocumentScanner(ocr="rapidocr", ai="auto").scan("invoice.pdf")
+print(result.coverage, result.warnings)
+print(result.timings_ms.get("local_ai"))  # None if the fallback was skipped
+```
+
+```sh
+documind scan invoice.pdf --ocr rapidocr --ai auto
+python examples/invoice.py invoice.pdf --ocr rapidocr --ai auto
+```
+
+In the local app, open **Help** before uploading and select **Use local Qwen
+for unclear table columns and billing terms**. Open **Checks** to see whether
+Qwen was skipped, helped map a value or left a gap. API clients can send the
+multipart field `ai=auto`. AI is off by default.
+
+Qwen receives candidate headings or one short clause. It runs at most once
+per invoice with a 15-second SDK timeout. The browser shows preliminary
+results when a question is eligible and allows five seconds for the answer.
+One upload and one worker serve both stages. The local model reuses the
+extracted page evidence. Editing cancels the pending check and preserves
+your draft. A scanned invoice can use RapidOCR and
+skip Qwen entirely when Python recognizes the layout and terms. Bank
+statements skip Qwen. Missing text, conflicting identifiers and unsupported
+conditions still require review.
+
+### Phase 6 · Fast discrepancy checks
+
+DocuMind can now compare a printed calculation such as `3 hours × 80.00`
+with its billed amount and trace an explicitly referenced summary amount
+back to a section subtotal. Click the failed check to inspect its source.
+A matching calculation alone cannot verify that the rate was authorized.
+
+Run the generated native PDF examples from the development checkout.
+
+```sh
+python -m benchmarks.phase6 --passes 20
+```
+
+The [Phase 6 plan](docs/phase-6.md) and [initial measurements](docs/phase-6-results.md)
+cover timing, missed issues and the offline Qwen batching experiment.
+The experimental classifier does not affect SDK or UI results.
+
+### Phase 5 · Unfamiliar invoices
+
+A printing invoice might show “Run cost”, “Print job”, “Per copy” and
+“Copies” in any order. DocuMind uses the rate heading, cell types and
+repeated products to recover the rows. An incorrect charge can survive that
+process and appear as a mismatch. When the operands are ambiguous, the app
+can show the supported amount and flag the missing check.
+
+An invoice for three hours at USD 80 can pass multiplication and still
+overcharge by USD 80 if the first hour is free. Open **Checks** to inspect
+the agreement and the USD 160 calculation. A shared allowance applies once
+across matching rows. A missing agreement or an unsupported condition stays
+unresolved. The recalculated invoice total requires a reconciled zero-tax
+base with no ambiguous adjustments.
+
+Run the synthetic evaluation from the checkout with developer dependencies.
+The OCR command also needs the OCR extra. The benchmark compares AI off and
+auto. The local model is optional.
+
+```sh
+python -m benchmarks.phase5
+python -m benchmarks.phase5 --ocr
+python -m benchmarks.phase5 --held-out --ocr
+```
+
+See the [Phase 5 results and limits](docs/phase-5-results.md). All invoices
+still require review.
+
+### Phase 4 · Unfamiliar wording
+
+For example, a register might say “Batch identifier” and a charge table
+might say “Lot number”. DocuMind considers the words, checks the printed
+identifiers and matches the billing period before applying a rate. A
+small local classifier runs without any model download. On a simple
+four-column invoice, repeated quantity × price calculations and an
+independent subtotal can identify an unfamiliar amount heading.
+
+The optional Qwen fallback can also consider two unclear columns together.
+Conflicting evidence, unknown terms and ambiguous roles remain for review.
+The [Phase 4 plan and measurements](docs/phase-4.md#results) describe the
+supported cases and limits. Run the synthetic comparison from the checkout
+with the developer dependencies installed.
+
+```sh
+python -m benchmarks.phase4 --passes 5
+```
 
 ## See a mismatch in the review app
 
@@ -301,6 +408,21 @@ flags. The app recalculates shipment subtotals before the combined subtotal,
 tax and balance. These checks recognize specific printed clauses. They do
 not retrieve external contracts or infer missing rates.
 
+M13 also supports several shipment tables on one page when each has a
+shipment subtotal and an explicit waybill that matches a register. It checks
+registered weights, departure rates, minimum fees, pieces, storage, included
+services, carried amounts, credits and advances. Each subtotal uses the printed
+rows. Each carry uses the printed subtotal, so an earlier error can be
+distinguished from a separate copying mistake.
+
+For an invoice with page-level shipment measurements and a numbered tariff,
+DocuMind can calculate dimensional weight, round up the higher of gross and
+dimensional weight, apply a rate threshold, and check fuel, screening and
+free storage days. It also checks supported once-per-waybill fees, credits,
+rebates and deposits. These checks need explicit English terms, matching
+references and consistent units and currency. **Checked rows** counts rows
+with at least one completed check. It does not certify every contract term.
+
 To inspect the same sample from the terminal, run this after [SDK setup](#run-locally).
 
 ```sh
@@ -342,6 +464,11 @@ review. `difference` is the expected value minus the current value.
 
 ### Local HTTP API
 
+The default scan response is a single JSON object. With `ai=auto`, clients
+can request `Accept: application/x-ndjson` to receive an optional `pending`
+record followed by `done`. Each carries a `scan` object. A terminal `error`
+or `timeout` carries a `detail` message. Keep any preliminary scan for review.
+
 The app and API share the same local address. In a second terminal, set
 `DOCUMIND_URL` to the URL printed by the launcher, without a trailing slash.
 Append `/openapi.json` to that URL to view the OpenAPI document. Regenerate
@@ -356,7 +483,8 @@ curl -fsS -F file=@tests/fixtures/synthetic/conflict.pdf -F document_type=invoic
 ```
 
 `POST /v1/scan` accepts one multipart file, optional `document_type` (`auto`,
-`invoice` or `bank_statement`) and optional `locale` (`en-US` or `en-GB`). It returns a standard
+`invoice` or `bank_statement`) and optional `locale` (`en-US` or `en-GB`). This checkout also accepts
+`ai=auto` or `ai=off` (default). It returns a standard
 SDK `ScanResult`. `POST /v1/validate` takes JSON containing the original
 `result` and a list of `edits`. Each edit has a `field`, a string `value` and an
 optional zero-based `row` for a line item or transaction. Send all current edits on each request.
@@ -367,7 +495,8 @@ Evidence supplied by clients is untrusted. Re-scan the file before any automated
 The local service accepts one scan at a time. It checks signatures, limits files
 to 15 MB and 10 pages, and limits raster decoding to 16 megapixels. It runs
 each scan in a separate process with a 60-second deadline and monitored 1.5 GB
-resident memory limit. The server keeps uploads in memory, clears private job
+resident memory limit. The optional model runs in a separate child process
+with a 2.5 GB limit where child memory monitoring is available. The server keeps uploads in memory, clears private job
 directories and disables caching. It rejects cross-origin browser requests.
 Use trusted files on a single-user machine. The worker runs as your local user.
 Keep the server on loopback. No authentication or shared hosting is provided.
@@ -516,6 +645,7 @@ python examples/invoice.py --help
 | Option | When to use it |
 |---|---|
 | `--ocr rapidocr` | Enable OCR on pages that need it. A digital PDF can still produce a `native` result. |
+| `--ai auto` | In the [M13 checkout](#try-m13-from-this-checkout), allow one verified local Qwen fallback for unclear table columns or billing terms. Defaults to `off`. |
 | `--ocr tesseract` or `--ocr paddle` | Choose an [alternative engine](#install-and-compare-all-three-engines) after setup. |
 | `--rotation` | Set clockwise correction on OCR pages to `0`, `90`, `180` or `270` degrees. |
 | `--locale en-GB` or `--locale en-US` | Interpret slash dates as day/month/year or month/day/year. |
@@ -745,6 +875,10 @@ The AED 200.00 payment and AED 850.00 balance are separate fields.
 - `coverage` reports invoice rows with at least one conclusive check, unresolved
   checks, unclassified tables and gaps. An undetected table can still be missing.
   Statements return `coverage=None` and report balance checks in `checks`.
+- In M13, `timings_ms.local_ai` records a fallback attempt. Look for
+  `local_ai_mapped_column` or `local_ai_mapped_tariff` in `warnings`, or a
+  verified `storage_proposal`. A warning such as `page_2_no_readable_text`
+  means you should compare the partial result with that page.
 
 Schema `1.0` defaults to `review` with reason `uncalibrated_policy`. Even passing
 arithmetic checks require review. Accuracy and confidence have yet to be calibrated.

@@ -23,7 +23,9 @@ export async function request<T>(
   const response = await fetch(path, {
     method: 'POST',
     signal,
-    headers: form ? {} : { 'Content-Type': 'application/json' },
+    headers: form
+      ? {}
+      : { 'Content-Type': 'application/json' },
     body: form ? body : JSON.stringify(body),
   })
   if (!response.ok) {
@@ -92,4 +94,40 @@ export function download(scan: Scan, review: Review, reviewed: boolean, format: 
   link.download = (statement ? 'statement-' : 'invoice-') + state + '.' + format
   link.click()
   setTimeout(() => URL.revokeObjectURL(url), 0)
+}
+
+type ScanEvent = {phase: 'pending' | 'done'; scan: Scan} | {phase: 'timeout' | 'error'; detail: string}
+
+export async function* scanEvents(body: FormData, signal: AbortSignal): AsyncGenerator<ScanEvent> {
+  body.set('ai', 'auto')
+  const response = await fetch('/v1/scan', {
+    method: 'POST', body, signal, headers: {Accept: 'application/x-ndjson'},
+  })
+  if (!response.ok) {
+    const error = await response.json().catch(() => null)
+    throw new Error(error?.detail || 'Unable to scan the document.')
+  }
+  if (!response.headers.get('content-type')?.includes('application/x-ndjson')) {
+    yield {phase: 'done', scan: await response.json()}
+    return
+  }
+  if (!response.body) throw new Error('No scan data received.')
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader()
+  let buffer = ''
+  try {
+    while (true) {
+      const {value, done} = await reader.read()
+      if (done) throw new Error('Local scan interrupted.')
+      buffer += value
+      let end: number
+      while ((end = buffer.indexOf('\n')) >= 0) {
+        const event = JSON.parse(buffer.slice(0, end)) as ScanEvent
+        buffer = buffer.slice(end + 1)
+        yield event
+        if (event.phase !== 'pending') return
+      }
+    }
+  } finally {
+    await reader.cancel().catch(() => {})
+  }
 }

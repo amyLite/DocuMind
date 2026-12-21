@@ -7,17 +7,20 @@ from dataclasses import dataclass
 
 from ...ingest.geometry import Token, span_for
 from ...schemas import Span
+from ..semantics import predict
 from . import header, labels, totals
 
 Observations = dict[str, list[tuple[Span, ...]]]
 _LABEL = re.compile(r"([A-Za-z][A-Za-z0-9 ./&()_#'-]{0,54}?)\s*:\s*(?!//)")
 _ORGANIZATION = re.compile(
     r"^([\w&.' -]+?\b(?:school|academy|college|university|hospital|clinic|medical cent(?:er|re)|"
-    r"utilities|LLC|Ltd|limited|Inc|corporation|Corp|LLP)\.?)(?=$| +[-–—|])",
+    r"utilities|LLC|Ltd|limited|Inc|corporation|Corp|LLP)\.?)(?=$| +[-–—|•])",
     re.I,
 )
 _HEADING = re.compile(rf"^{header.INVOICE_TITLE}$|^page +\d+", re.I)
-_BUYER = re.compile(r"^(?:bill(?:ed)? to|ship to|customer|buyer|client|recipient)\b", re.I)
+_BUYER = re.compile(
+    r"^(?:account */ *)?(?:bill(?:ed)? to|ship to|customer|buyer|client|recipient)\b", re.I
+)
 _SUMMARY = re.compile("|".join(totals.LABELS.values()), re.I)
 _ALIASES = {
     "bill_to": "customer",
@@ -336,6 +339,8 @@ def _alternate_amount(
     if not label or _SUMMARY.fullmatch(label):
         return
     match = labels.match_money(label, fuzzy=summary)
+    if not match and summary and (guess := predict(label)) and guess.role == "payment":
+        match = labels.Match("amount_paid", False)
     if not match:
         return
     value, code = totals.parse_amount(text[start:])
@@ -345,6 +350,8 @@ def _alternate_amount(
     if not match.exact:
         weak.add(observation)
     found[match.key].append((observation,))
+    if match.key == "amount_paid" and not match.exact:
+        found["advance_label"].append((first.span(0, len(label)),))
     if code and (currency := re.search(r"\b[A-Z]{3}\b", text[start:])):
         found["currency"].append((amount.span(start + currency.start(), start + currency.end()),))
 

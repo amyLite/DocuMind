@@ -25,6 +25,7 @@ class Grid:
     start: int
     end: int  # exclusive
     table: Table
+    mapped: tuple[str, ...] = ()
 
 
 def _row(parts: list[Line], anchors: list[Line]) -> tuple[Span | None, ...] | None:
@@ -53,6 +54,46 @@ def _row(parts: list[Line], anchors: list[Line]) -> tuple[Span | None, ...] | No
     return tuple(cells)
 
 
+_MEASUREMENTS = re.compile(r"\b(?:gross|volume|billed|volumetric) kg\b", re.I)
+_FINANCIAL_HEADER = re.compile(
+    r"\b(?:qty|quantity|rate|price|amount|net|unit cost|line total|units)\b", re.I
+)
+
+
+def _columns(line: Line) -> list[Line]:
+    """OCR boxes can already be whole cells, even when gutters are narrow."""
+    if (
+        3 <= len(line) <= 24
+        and all(t.span.source == "ocr" for t in line)
+        and len(_FINANCIAL_HEADER.findall(text(line))) >= 2
+        and all(re.search("[A-Za-z]", t.span.raw) for t in line)
+        and all(b.box[0] >= a.box[2] - 0.004 for a, b in zip(line, line[1:], strict=False))
+    ):
+        return [[t] for t in line]
+    return groups(line)
+
+
+def _join_fragments(line: Line, anchors: list[Line]) -> list[Line] | None:
+    """Rejoin split OCR labels only inside the same printed column."""
+    if len(line) <= len(anchors) or not all(t.span.source == "ocr" for t in line):
+        return None
+    bands: list[Line] = [[] for _ in anchors]
+    for token in line:
+        x = token.box[0]
+        candidates = [j for j, a in enumerate(anchors) if x >= a[0].box[0] - 0.012]
+        index = candidates[-1] if candidates else 0
+        band = bands[index]
+        if band:
+            if (
+                token.box[0] - band[-1].box[2] > 0.055
+                or not re.search(r"[a-zA-Z]", text(band))
+                or not re.search(r"[a-zA-Z]", token.span.raw)
+            ):
+                return None
+        band.append(token)
+    return bands if all(bands) else None
+
+
 def discover_tables(layout: list[Line]) -> list[Grid]:
     grids: list[Grid] = []
     i = 0
@@ -63,7 +104,7 @@ def discover_tables(layout: list[Line]) -> list[Grid]:
         # Exclude data lines before grouping. Keep identifiers in real headers.
         if len(line) < 2 or len(line) > 128 or any(_AMOUNT.search(w.span.raw) for w in line):
             continue
-        anchors = groups(line)
+        anchors = _columns(line)
         if not 2 <= len(anchors) <= 64 or not all(
             re.search("[a-zA-Z]", text(a)) and len(text(a)) <= 54 for a in anchors
         ):
@@ -86,7 +127,22 @@ def discover_tables(layout: list[Line]) -> list[Grid]:
             candidate = layout[j]
             if candidate[0].y - layout[j - 1][0].y > 0.105 or _END.match(text(candidate)):
                 break
+            # A second header can follow a one-row measurements grid directly.
+            if len(_FINANCIAL_HEADER.findall(text(candidate))) >= 2 and not re.search(
+                r"\d", text(candidate)
+            ):
+                break
             parts = groups(candidate)
+            if (
+                len(candidate) in (len(headers) - 1, len(headers))
+                and all(t.span.source == "ocr" for t in candidate)
+                and len(parts) < len(candidate)
+            ):
+                boxes = [[t] for t in candidate]
+                if _row(boxes, anchors):
+                    parts = boxes
+            if len(candidate) > len(headers) and (joined := _join_fragments(candidate, anchors)):
+                parts = joined
             if len(parts) < max(2, len(headers) - 1):
                 break
             record = _row(parts, anchors)
@@ -99,8 +155,11 @@ def discover_tables(layout: list[Line]) -> list[Grid]:
         numeric = sum(any(c and re.search(r"\d", c.raw) for c in row) for row in records)
         if len(records) == 1 and (
             not numeric
-            or not re.search(
-                r"\b(?:amount|total|price|cost|qty|quantity|rate|charges|sum)\b", text(line), re.I
+            or not _MEASUREMENTS.search(text(line))
+            and not re.search(
+                r"\b(?:amount|total|price|cost|qty|quantity|rate|charges|sum|net [A-Z]{3})\b",
+                text(line),
+                re.I,
             )
         ):
             continue
