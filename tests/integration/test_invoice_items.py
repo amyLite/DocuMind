@@ -372,11 +372,30 @@ def test_due_only_difference_is_flagged_without_guessing_payment(label):
     assert result.fields["balance_due"].value == Decimal("1450")
     assert checks(result)["items_sum"] == "pass"
     assert checks(result)["payment_balance"] == "unknown"
-    assert all(c.calculation is None for c in result.checks)
+    (failed,) = [c for c in result.checks if c.outcome == "fail"]
+    assert failed.id == "calculated_balance"
+    assert failed.calculation.expected == "1550.00"
+    assert failed.calculation.difference == "100.00"
+    assert "before any unlisted payment or credit" in failed.calculation.basis
     assert "unexplained_balance_difference" in result.review_reasons
-    fixed = review_invoice(result, [Edit(field="balance_due", value="1550.00")])
+    fixed = review_invoice(result, [Edit(field="balance_due", value=failed.calculation.expected)])
     assert "unexplained_balance_difference" not in fixed.review_reasons
-    assert "unexplained_balance_difference" in review_invoice(result, []).review_reasons
+    assert "fail" not in checks(fixed).values()
+    assert failed in review_invoice(result, []).checks
+    assert result.fields["balance_due"].value == Decimal("1450")
+
+
+def test_due_suggestion_includes_adjustments_and_is_withheld_for_conflicting_payments():
+    lines = ["Subtotal AED 100.00", "Discount 10.00", "Tax 5.00", "Total Due AED 110.00"]
+    result = DocumentScanner().scan(invoice(summary(*lines)))
+    (failed,) = [c for c in result.checks if c.outcome == "fail"]
+    assert failed.id == "calculated_balance"
+    assert failed.calculation.expected == "95.00"
+    assert failed.calculation.difference == "-15.00"
+
+    conflict = DocumentScanner().scan(invoice(summary(*lines, "Paid 10.00", "Paid 20.00")))
+    assert conflict.fields["amount_paid"].value is None
+    assert "calculated_balance" not in checks(conflict)
 
 
 @pytest.mark.parametrize("adjustment", ["Discount 10", "Paid 10"])

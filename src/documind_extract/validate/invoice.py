@@ -79,14 +79,22 @@ def _invoice_checks(
         # The review link opens balance_due, so solve for that field.
         expected = total - paid if total is not None and paid is not None else None
         checks.append(compare("payment_balance", balance, expected, "Gross total − amount paid"))
-        # A balance alone cannot establish a gross total or a payment. Surface
-        # an unexplained difference without treating an omitted payment as zero.
+        # Compare against the printed charges without filling in a missing gross
+        # total or payment. An unreadable payment makes the suggestion unsafe.
         if fields.get("total") is None and gross is not None and balance is not None:
             if paid is not None:
                 checks.append(
                     compare("calculated_balance", balance, gross - paid, basis + " − amount paid")
                 )
             elif fields.get("amount_paid") is None and balance != gross:
+                checks.append(
+                    compare(
+                        "calculated_balance",
+                        balance,
+                        gross,
+                        basis + " (before any unlisted payment or credit)",
+                    )
+                )
                 reasons.append("unexplained_balance_difference")
     return checks
 

@@ -385,9 +385,9 @@ without repeated OCR. See the [synthetic evaluation and remaining release gates]
 [Phase 6 (M35–M43)](phase-6.md) prioritizes the first verified discrepancy,
 compact local AI interpretation and complete financial reconciliation.
 
-[Phase 7 (M44–M50)](phase-7.md) plans selectable document types and offline
-passport extraction. The review app will default to automatic detection and
-offer a document type dropdown before upload.
+[Phase 7 (M44–M50)](phase-7.md) adds selectable document types and offline
+passport extraction in the development checkout. The review app defaults to
+automatic detection. See the [initial results and limits](phase-7-results.md).
 
 > A developer preview can ship in review-only mode. Automatic acceptance requires an explicit, tested risk threshold and sufficient evidence for each supported document group.
 

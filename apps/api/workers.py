@@ -23,7 +23,17 @@ MAX_AI_RSS = 2_500_000_000
 ROOT = Path(tempfile.gettempdir()) / f"documind-{os.getuid()}"
 ERRORS = {
     13: (413, "The document exceeds the page, byte or pixel limit."),
-    22: (422, "Use a readable, unencrypted English invoice or bank statement."),
+    22: (422, "Use a readable, unencrypted document of the selected type."),
+    23: (
+        422,
+        "The selected type conflicts with this file. Try Auto-detect or choose another type.",
+    ),
+    24: (422, "This document type is disabled."),
+    25: (
+        422,
+        "Use one passport, identity page first. Make sure the same passport number "
+        "is clear on the back, or upload the identity page alone.",
+    ),
     53: (503, "OCR is unavailable. Install the ocr extra and verify its local models."),
 }
 
@@ -57,6 +67,7 @@ async def scan(
     with tempfile.TemporaryDirectory(dir=ROOT, prefix="job-") as work:
         env = {key: os.environ[key] for key in ("PATH", "LANG", "SYSTEMROOT") if key in os.environ}
         env.update(HOME=work, TMPDIR=work, TMP=work, TEMP=work, OPENBLAS_NUM_THREADS="1")
+        env["DOCUMIND_DOCUMENT_TYPES"] = ",".join(sorted(request.app.state.kinds))
         proc = await asyncio.create_subprocess_exec(
             sys.executable,
             "-I",

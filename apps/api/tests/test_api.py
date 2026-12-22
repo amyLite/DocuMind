@@ -137,6 +137,7 @@ def test_disconnection_and_abandoned_directory_cleanup(client):
     workers.prepare()
     assert not old.exists()
     request = AsyncMock()
+    request.app.state.kinds = {"invoice"}
     request.is_disconnected.return_value = True
     with pytest.raises(HTTPException) as exc:
         asyncio.run(workers.scan(request, b"%PDF-", "invoice", "", False))
@@ -321,3 +322,62 @@ def test_opt_in_stream_preserves_json_and_preliminary_results(client, monkeypatc
     assert [e["phase"] for e in events] == ["pending", "timeout"]
     assert events[0]["scan"]["coverage"]["gaps"]
     assert stream(doc)[0]["phase"] == "done"
+
+
+def test_passport_review_and_private_failures(client):
+    from benchmarks.passport_samples import passport
+
+    data = passport(number="0001234AC")
+    assert "passport" in client.get("/health/ready").json()["document_types"]
+    for mode in ("auto", "passport"):
+        response = send(client, data, document_type=mode, ai="auto")
+        assert response.status_code == 200 and response.headers["cache-control"] == "no-store"
+        result = response.json()
+        assert result["document_type"] == "passport"
+        assert "local_ai" not in result["timings_ms"]
+        assert (
+            next(c for c in result["checks"] if c["id"] == "compare_passport_number")["outcome"]
+            == "fail"
+        )
+        corrected = client.post(
+            "/v1/validate",
+            json={"result": result, "edits": [{"field": "passport_number", "value": "0001234AB"}]},
+        )
+        assert corrected.status_code == 200
+        assert (
+            next(c for c in corrected.json()["checks"] if c["id"] == "compare_passport_number")[
+                "outcome"
+            ]
+            == "pass"
+        )
+        bad = client.post(
+            "/v1/validate",
+            json={"result": result, "edits": [{"field": "mrz_line_1", "value": "PRIVATE"}]},
+        )
+        assert bad.status_code == 422 and "PRIVATE" not in bad.text and "0001234" not in bad.text
+    wrong = send(client, data, document_type="invoice")
+    assert wrong.status_code == 422 and "conflicts" in wrong.text and "0001234" not in wrong.text
+    assert send(client, passport(repeat=True)).status_code == 422
+
+
+def test_server_enforces_allowed_types_in_worker(tmp_path, monkeypatch):
+    from benchmarks.passport_samples import passport
+
+    monkeypatch.setattr(workers, "ROOT", tmp_path / "workers")
+    monkeypatch.setenv("DOCUMIND_DOCUMENT_TYPES", "passport")
+    with TestClient(main.app, base_url="http://127.0.0.1:8000") as restricted:
+        assert restricted.get("/health/ready").json()["document_types"] == ["passport"]
+        invoice = (main.SAMPLES / "clean.pdf").read_bytes()
+        assert restricted.get("/demo/statement").status_code == 404
+        for kind in ("invoice", "auto"):
+            error = send(restricted, invoice, document_type=kind)
+            assert error.status_code == 422 and "disabled" in error.text
+        assert send(restricted, passport()).json()["document_type"] == "passport"
+        invoice_result = DocumentScanner().scan(invoice)
+        assert (
+            restricted.post(
+                "/v1/validate", json={"result": invoice_result.model_dump(mode="json"), "edits": []}
+            ).status_code
+            == 422
+        )
+    assert not list(workers.ROOT.iterdir())

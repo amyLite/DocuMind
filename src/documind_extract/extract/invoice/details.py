@@ -197,6 +197,48 @@ def _grid_key(part: Part) -> str | None:
     return _GRID.get(label)
 
 
+def _column_pattern(key: str) -> re.Pattern[str]:
+    aliases = [re.escape(name) + r"\.?" for name, role in labels.HEADERS.items() if role == key]
+    label = "|".join([header.LABELS[key], *aliases])
+    return re.compile(rf"(?:{label})(?:(?: +|(?<=#))(.+))?", re.I)
+
+
+_COLUMN_HEADERS = {
+    key: _column_pattern(key) for key in ("invoice_id", "issue_date", "due_date", "currency")
+}
+_NUMERIC_DATE = re.compile(r"(?:\d{4}[-/]\d\d?[-/]\d\d?|\d\d?[-/]\d\d?[-/]\d{4})")
+
+
+def _column_headers(line: list[Part], found: Observations) -> None:
+    """A column boundary can anchor a label even when the full line cannot."""
+    if len(line) < 2:
+        return
+    for i, part in enumerate(line):
+        text = part.text
+        if ":" in text:  # Explicit label/value pairs are handled by _pairs.
+            continue
+        for key, pattern in _COLUMN_HEADERS.items():
+            if not (match := pattern.fullmatch(text)):
+                continue
+            if match[1]:
+                value, start = part, match.start(1)
+            elif i + 1 < len(line):
+                value, start = line[i + 1], 0
+            else:
+                break
+            raw = value.text[start:]
+            if key == "invoice_id":
+                if not re.fullmatch(r"(?=.*\d)\w[\w./-]*", raw) or _NUMERIC_DATE.fullmatch(raw):
+                    break
+            elif key == "currency":
+                if not re.fullmatch("[A-Z]{3}", raw):
+                    break
+            elif not header.parse_date(raw, None) and not re.fullmatch(r"\d\d?/\d\d?/\d{4}", raw):
+                break
+            found[key].append((value.span(start),))
+            break
+
+
 def _grid_values(line: list[Part], following: list[Part], found: Observations) -> None:
     """Read parallel columns without treating adjacent headings as values."""
     labels = [(p, _grid_key(p)) for p in line]
@@ -388,6 +430,7 @@ def discover(
             following = lines[i + 1] if i + 1 < len(lines) else []
             after = lines[i + 2] if i + 2 < len(lines) else []
             if y < 0.35:
+                _column_headers(line, found)
                 _grid_values(line, following, found)
                 _contacts(line, lines[i + 1 : i + 6], found)
                 if number := _title_id(line, following):

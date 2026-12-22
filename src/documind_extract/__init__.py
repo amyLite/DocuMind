@@ -2,22 +2,29 @@
 
 from .errors import (
     DocumentLimitError,
+    DocumentTypeDisabledError,
+    DocumentTypeMismatchError,
     DocuMindError,
     EngineUnavailableError,
     InvalidDocumentError,
+    MultipleDocumentsError,
 )
 from .ocr import rapidocr_ready
 from .review import Edit, Review, ReviewSession, review_document, review_invoice
 from .scanner import DocumentScanner
 from .schemas import (
+    DOCUMENT_TYPES,
+    EXTENDED_SCHEMA_VERSION,
     SCHEMA_VERSION,
     BoundingBox,
     Calculation,
     CellRef,
     Check,
     Coverage,
+    DocumentKind,
     Field,
     Page,
+    ScanMode,
     ScanResult,
     Span,
     Table,
@@ -26,6 +33,10 @@ from .schemas import (
 
 __all__ = [
     "SCHEMA_VERSION",
+    "ScanMode",
+    "DocumentKind",
+    "EXTENDED_SCHEMA_VERSION",
+    "DOCUMENT_TYPES",
     "BoundingBox",
     "Calculation",
     "CellRef",
@@ -35,6 +46,9 @@ __all__ = [
     "Check",
     "DocuMindError",
     "DocumentLimitError",
+    "MultipleDocumentsError",
+    "DocumentTypeDisabledError",
+    "DocumentTypeMismatchError",
     "DocumentScanner",
     "Edit",
     "EngineUnavailableError",

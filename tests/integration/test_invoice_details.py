@@ -23,6 +23,74 @@ def document(*pages):
     return stream.getvalue()
 
 
+@pytest.mark.parametrize("label", ["Invoice No.", "Invoice ID", "Invoice #", "Inv No."])
+@pytest.mark.parametrize("separate", [False, True])
+def test_unpunctuated_header_in_independent_columns(label, separate):
+    row = [(30, 750, "TAX INVOICE / RECEIPT")]
+    if separate:
+        row.extend([(270, 750, label), (380, 750, "FX-07/23")])
+    else:
+        row.append((270, 750, f"{label} FX-07/23"))
+    row.append((485, 750, "Page 1"))
+    result = DocumentScanner().scan(
+        document(row + [(30, 700, "Client: Sample"), (300, 700, "Invoice date 2026-05-01")])
+    )
+    number = result.fields["invoice_id"]
+    assert number.raw == number.value == "FX-07/23"
+    assert number.page == 1 and number.source == "native"
+    assert 0.50 < number.bbox[0] < number.bbox[2] < 0.80
+    assert "missing_invoice_id" not in result.review_reasons
+    assert result.fields["issue_date"].value == date(2026, 5, 1)
+
+
+def test_header_ignores_prose_and_empty_labels_and_keeps_conflicting_ids():
+    page = [
+        (30, 750, "Invoice"),
+        (270, 750, "Previous invoice no. OLD-19"),
+        (30, 710, "Client: Example"),
+        (270, 710, "Invoice No."),
+        (415, 710, "Due date 2026-08-31"),
+        (30, 670, "Quote invoice no. OLD-21 on remittance"),
+        (30, 590, "Account"),
+        (270, 590, "Invoice Number"),
+        (415, 590, "03/04/2026"),
+        (30, 100, "Reference"),
+        (270, 100, "Invoice No. OLD-22"),
+    ]
+    assert DocumentScanner().scan(document(page)).fields["invoice_id"] is None
+    result = DocumentScanner().scan(
+        document(
+            page + [(30, 630, "Seller: Sample"), (270, 630, "Invoice No. NX-11")],
+            [(30, 750, "Invoice"), (270, 750, "Invoice No. NX-12")],
+        )
+    )
+    field = result.fields["invoice_id"]
+    assert field.value is None and field.raw == "NX-11"
+    assert [(s.raw, s.page) for s in field.candidates] == [("NX-12", 2)]
+    assert "conflicting_invoice_id" in result.review_reasons
+
+
+def test_payment_summary_delimited_on_one_line_preserves_printed_roles():
+    result = DocumentScanner().scan(
+        document(
+            [
+                (30, 750, "Invoice"),
+                (30, 710, "Invoice number: Z-17"),
+                (30, 180, "Payment status: PAID IN FULL | Balance due: AED 0.00"),
+                (30, 150, "Total paid AED 78.00 | Method: Cash"),
+            ]
+        )
+    )
+    fields = result.fields
+    assert fields["payment_status"].raw == "PAID IN FULL"
+    assert fields["balance_due"].raw == "AED 0.00"
+    assert fields["balance_due"].value == Decimal("0.00")
+    assert fields["balance_due"].bbox[0] > fields["payment_status"].bbox[2]
+    assert fields["amount_paid"].value == Decimal("78.00")
+    assert fields["currency"].value == "AED"
+    assert fields["total"] is None
+
+
 def test_school_invoice_with_conflicting_footer_and_parallel_columns():
     data = document(
         [
@@ -198,6 +266,8 @@ class LabelEngine:
             Word(text, (x * w, y * h, (x + 0.2) * w, (y + 0.03) * h), 0.99)
             for text, x, y in [
                 ("Invoice", 0.1, 0.1),
+                ("Invoice No.", 0.5, 0.1),
+                ("RX-421", 0.75, 0.1),
                 ("Reference Code:", 0.1, 0.25),
                 ("ABC-12", 0.1, 0.30),
                 ("Zone: East", 0.6, 0.30),
@@ -209,6 +279,9 @@ def test_rotated_ocr_details_use_original_coordinates():
     image = BytesIO()
     Image.new("RGB", (280, 320), "white").save(image, format="PNG")
     result = DocumentScanner(ocr=LabelEngine()).scan(image.getvalue(), rotation=90)
+    number = result.fields["invoice_id"]
+    assert number.value == "RX-421" and number.source == "ocr"
+    assert number.bbox == pytest.approx((0.10, 0.05, 0.13, 0.25))
     ref = result.fields["reference_code"]
     assert ref.value == "ABC-12" and ref.source == "ocr"
     assert ref.bbox == pytest.approx((0.30, 0.70, 0.33, 0.90))

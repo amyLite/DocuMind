@@ -25,3 +25,24 @@ jobs:
             benchmarks/reports/latest.json
             benchmarks/reports/release.json
           if-no-files-found: error
+
+  passport-sdk:
+    name: Passport SDK on ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: python -m pip install -e ".[dev,ocr]"
+      - run: python -m pytest -q tests/unit/test_passport.py tests/integration/test_passport.py
+      - run: python -m benchmarks.phase7 --ocr --passes 5
+      - uses: actions/upload-artifact@v4
+        with:
+          name: passport-sdk-${{ matrix.os }}
+          path: benchmarks/reports/phase7.json
+          if-no-files-found: error

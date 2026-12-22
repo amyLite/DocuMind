@@ -1,0 +1,159 @@
+.benchmark {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+  margin: 5px 0 20px;
+}
+.benchmark table {
+  display: table;
+  font-size: 13px;
+  line-height: 1.45;
+  overflow: hidden;
+}
+.benchmark tbody { display: table-row-group; }
+.benchmark tr { display: table-row; }
+.benchmark tr th, .benchmark tr td {
+  display: table-cell;
+  width: auto;
+  text-align: right;
+  vertical-align: middle;
+  padding: 13px 12px;
+}
+.benchmark tr > :first-child { text-align: left; }
+.benchmark thead th {
+  background: #f3f7f9;
+  padding-block: 11px;
+  font-size: 12px;
+  color: #4a606f;
+  border-bottom: 1px solid var(--line);
+}
+.benchmark tr + tr td { border-top: 1px solid var(--line); }
+.benchmark .saving {
+  color: #05695e;
+  font-weight: 650;
+  background: #f0faf7;
+}
+.developer .benchmark p {
+  font-size: 13px;
+  margin-top: 10px;
+  line-height: 1.6;
+  color: var(--muted);
+}
+.batch-head, .batch-mix, .passport-estimate, .bench-settings > div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.batch-head {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  margin-top: 28px;
+}
+.batch-head h3 { font-size: 18px; }
+.batch-mix {
+  gap: 3px;
+  padding: 4px;
+  border-radius: 10px;
+  background: #edf2f5;
+}
+.batch-mix button, .bench-settings button {
+  font-size: 13px;
+  min-height: 32px;
+  padding: 6px 13px;
+  color: #48606d;
+}
+.batch-mix button[aria-pressed='true'] {
+  color: #046e62;
+  background: white;
+  box-shadow: 0 1px 4px #223d5126;
+}
+.benchmark .projection { margin-top: 12px; }
+.batch-time { display: block; min-width: 90px; }
+.batch-track {
+  display: block;
+  background: #e8eff1;
+  border-radius: 6px;
+  height: 6px;
+  margin-top: 6px;
+  overflow: hidden;
+}
+.batch-track > span { display: block; height: 100%; background: var(--accent); }
+.projection tbody tr:first-child .batch-track > span { background: #5181bf; }
+.benchmark details {
+  margin-top: 14px;
+  font-size: 13px;
+}
+.benchmark summary {
+  cursor: pointer;
+  color: #076e63;
+  font-weight: 580;
+  padding: 5px 0;
+}
+.bench-settings > div, .passport-estimate {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 14px;
+  background: #f8fafb;
+  margin-top: 10px;
+}
+.bench-settings > div { align-items: flex-end; }
+.benchmark label {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  font-weight: 570;
+}
+.benchmark input {
+  display: block;
+  border: 1px solid #bacbd3;
+  padding: 9px 10px;
+  margin-top: 6px;
+  border-radius: 7px;
+  width: 100%;
+  background: white;
+  font-weight: 450;
+  font-size: 14px;
+}
+.benchmark input[aria-invalid='true'] { border-color: #bd4b2d; }
+.developer .benchmark .bench-error { color: #a43a20; }
+.passport-estimate input { width: 112px; margin: 0; }
+.passport-estimate small {
+  display: block;
+  margin-top: 4px;
+  font-size: 12px;
+  font-weight: 430;
+  line-height: 1.5;
+  color: var(--muted);
+}
+@container (max-width: 575px) {
+  .benchmark table, .benchmark tbody, .benchmark tr { display: block; }
+  .benchmark thead {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+  }
+  .benchmark tr th, .benchmark tr td {
+    display: flex;
+    justify-content: space-between;
+    padding: 6px 12px;
+    gap: 10px;
+  }
+  .benchmark tbody th {
+    background: #f3f7f9;
+    padding-block: 9px;
+  }
+  .benchmark tr + tr td { border-top: 0; }
+  .benchmark td::before {
+    content: attr(data-label);
+    font-weight: 480;
+    text-align: left;
+  }
+  .benchmark td:has(.batch-time) { align-items: center; }
+  .batch-head, .bench-settings > div, .passport-estimate {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .batch-mix button { flex: 1; padding-inline: 2px; min-height: 38px; }
+  .benchmark input { width: 100%; font-size: 16px; }
+}

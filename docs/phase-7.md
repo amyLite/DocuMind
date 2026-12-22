@@ -1,8 +1,8 @@
 # Phase 7 · Document selection and passport scanning
 
-**21 December 2026 · Proposed development plan · M44–M50**
+**22 December 2026 · Implemented in the development checkout · Review only**
 
-[Roadmap](plan.md) · [Phase 6](phase-6.md) · [Prior measurements](phase-6-results.md)
+[Measurements and open release gates](phase-7-results.md) · [Roadmap](plan.md) · [Phase 6](phase-6.md) · [Prior measurements](phase-6-results.md)
 
 ## What a user should be able to do
 
@@ -18,19 +18,24 @@ OCR, source coordinates, review and JSON conventions. Each type owns its
 extraction and checks. Passport processing runs offline without an LLM.
 
 **First release scope** covers one passport identity page per PDF, PNG or
-JPEG, with a TD3 machine-readable zone (MRZ). Start visual field extraction
+JPEG, with a TD3 machine-readable zone (MRZ). A PDF may also have one
+supplementary address page after the identity page. Require a matching
+passport number with a valid MRZ number check digit and no competing
+identity or financial evidence. Keep both pages in the result and use
+the existing word map for back-page fields. Start visual field extraction
 with Latin-script values and English labels, including bilingual pages
 where that evidence is present. Publish tested coverage by layout and
 script. Defer visas, identity cards, mixed-document packets, chip reading,
 facial matching and authenticity verification. Keep every passport result
 in review. Passing the checks establishes only internal consistency.
 
-## Proposed developer contract
+## Developer contract
 
-Today the [SDK](../src/documind_extract/scanner.py), CLI and HTTP endpoint
-accept `auto`, `invoice` and `bank_statement`. The [web app](../apps/web/src/main.tsx)
-always requests `auto`. Passport support and the constructor option below
-are planned. Existing callers can continue to use `DocumentScanner()`.
+The [SDK](../src/documind_extract/scanner.py), CLI, HTTP endpoint and
+[web app](../apps/web/src/main.tsx) accept `auto`, `invoice`, `bank_statement`
+and `passport`. Existing callers can continue to use `DocumentScanner()`.
+The milestones below record the acceptance criteria. Independent UAT and
+cross-platform measurements remain open.
 
 ```python
 from documind_extract import DocumentScanner
@@ -156,7 +161,11 @@ independent so agreement can be tested.
 | `passport_number`, `surname`, `given_names` | MRZ and visible identity details |
 | `nationality`, `issuing_country`, `sex` | MRZ codes and visible values where available |
 | `date_of_birth`, `expiry_date` | MRZ dates and printed dates with full years where available |
-| `issue_date`, `place_of_birth`, `issuing_authority` | Visible page only, when printed and legible |
+| `issue_date`, `place_of_birth`, `place_of_issue`, `issuing_authority` | Identity page only, when printed and legible |
+| `back_passport_number`, `file_number` | Matching back page, separate from front and previous numbers |
+| `father_or_guardian_name`, `mother_name`, `spouse_name` | Labelled family details on page 2 |
+| `address`, `postal_code` | Address lines with individual highlights and a labelled postal code |
+| `previous_passport_number`, `previous_issue_date`, `previous_place_of_issue` | Optional prior document record on page 2 |
 
 **Exit test.** Permute layouts and labels, include missing and conflicting
 fields and verify each returned value against its raw text, one-based page,
@@ -187,7 +196,9 @@ the existing upload and worker path. Display the detected type and provide
 a deliberate retry after a mismatch. Clear returns to Auto-detect. Cancel
 stale work on replacement or clear.
 
-Use the current preview and highlighting controls with **Personal details**,
+For two-page results, synchronize **Front** and **Back** with the preview
+arrows. Recheck the two numbers and previous issue date after edits. Use
+the current preview and highlighting controls with **Personal details**,
 **Document details** and **Checks**. Let reviewers compare visible and MRZ
 evidence, edit, reset and export. Hide invoice totals, transaction tables
 and Qwen controls in passport review. Use a generic download filename.

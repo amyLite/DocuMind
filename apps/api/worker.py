@@ -1,13 +1,17 @@
 """Single-use scanner process. stdin and stdout are private parent pipes."""
 
 import logging
+import os
 import sys
 
 from documind_extract import (
     DocumentLimitError,
     DocumentScanner,
+    DocumentTypeDisabledError,
+    DocumentTypeMismatchError,
     EngineUnavailableError,
     InvalidDocumentError,
+    MultipleDocumentsError,
 )
 
 
@@ -19,7 +23,9 @@ def main() -> int:
         sys.stdout.buffer.write(scan.model_dump_json().encode() + b"\n")
         sys.stdout.buffer.flush()
 
+    kinds = os.environ.get("DOCUMIND_DOCUMENT_TYPES")
     scanner = DocumentScanner(
+        allowed_document_types=kinds.split(",") if kinds is not None else None,
         ai="auto" if stream else sys.argv[4] if len(sys.argv) > 4 else "off",
         ocr="rapidocr" if sys.argv[3] == "ocr" else None,
     )
@@ -32,6 +38,12 @@ def main() -> int:
         )
     except DocumentLimitError:
         return 13
+    except DocumentTypeMismatchError:
+        return 23
+    except DocumentTypeDisabledError:
+        return 24
+    except MultipleDocumentsError:
+        return 25
     except InvalidDocumentError:
         return 22
     except EngineUnavailableError:

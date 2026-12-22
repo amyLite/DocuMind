@@ -85,7 +85,9 @@ class Rapid:
                 out: Any = self.engine(patch, use_det=False, use_rec=False, use_cls=True)
             except Exception as exc:
                 raise EngineUnavailableError("RapidOCR orientation classifier failed") from exc
-            if out.cls_res and out.cls_res[0][1] >= 0.85:
+            # Decorative strips on ID pages often produce weak upside-down
+            # votes. Require stronger evidence to overturn the default.
+            if out.cls_res and out.cls_res[0][1] >= 0.93:
                 votes.append(out.cls_res[0][0] == "180")
             if len(votes) >= 5 or inspected >= 8:
                 break

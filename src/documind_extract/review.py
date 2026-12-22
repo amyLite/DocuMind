@@ -138,6 +138,8 @@ class ReviewSession:
 
 
 def _review(result: ScanResult, edits: list[Edit], history: list[Billing] | None) -> Review:
+    if result.document_type == "passport":
+        return _passport_review(result, edits)
     statement = result.document_type == "bank_statement"
     if (
         result.document_type == "unknown"
@@ -235,4 +237,51 @@ def _review(result: ScanResult, edits: list[Edit], history: list[Billing] | None
         else coverage(items, result.tables, checks, result.warnings, fields),
         review_reasons=reasons,
         corrections=corrections,
+    )
+
+
+def _passport_review(result: ScanResult, edits: list[Edit]) -> Review:
+    from .extract.passport.supplement import BACK_FIELDS
+    from .extract.passport.visual import DATES, LABELS
+    from .validate.passport import validate_passport
+
+    fields: Row = {k: result.fields.get(k) for k in LABELS}
+    if len(result.pages) == 2:
+        fields.update({k: result.fields.get(k) for k in BACK_FIELDS})
+    if len(result.fields) > len(fields) + 14 or len(edits) > len(fields):
+        raise ValueError("Invalid passport review")
+    changes = []
+    seen = set()
+    for edit in edits:
+        key = edit.field
+        if (
+            edit.row is not None
+            or key not in fields
+            or key in seen
+            or len(edit.value) > (512 if key == "address" else 160)
+        ):
+            raise ValueError("Invalid or repeated passport field")
+        seen.add(key)
+        value: str | date = edit.value
+        if key in DATES:
+            value = date.fromisoformat(edit.value)
+            if value.isoformat() != edit.value:
+                raise ValueError("Use YYYY-MM-DD")
+        if key in {
+            "passport_number",
+            "back_passport_number",
+            "previous_passport_number",
+        } and not re.fullmatch("[A-Za-z0-9 -]{3,30}", edit.value):
+            raise ValueError("Invalid passport number")
+        if key == "sex" and edit.value.upper() not in ("F", "M", "X", "MALE", "FEMALE", "<"):
+            raise ValueError("Invalid sex marker")
+        changes.append(Correction(field=key, before=_value(fields[key]), value=edit.value))
+        fields[key] = ManualValue(value)
+    return Review(
+        fields=_values(fields),
+        line_items=[],
+        transactions=[],
+        checks=validate_passport(result.fields, fields),
+        review_reasons=("passport_review_required",),
+        corrections=changes,
     )

@@ -45,7 +45,7 @@ jobs:
         with:
           python-version: "3.11"
       - run: python -m pip install -e '.[dev,ocr]'
-      - run: python -m pytest -q tests/integration/test_ocr.py tests/integration/test_phase2_billing.py tests/integration/test_schedules.py
+      - run: python -m pytest -q tests/integration/test_ocr.py tests/integration/test_passport.py tests/integration/test_phase2_billing.py tests/integration/test_schedules.py
 
   local-app:
     runs-on: ubuntu-latest

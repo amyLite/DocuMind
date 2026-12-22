@@ -53,10 +53,12 @@ AMOUNT = re.compile(
 
 def amount_spans(page: SearchPage) -> dict[str, list[Span]]:
     found = {}
+    # A printed separator ends the value even when several fields share one line.
+    start, end = (r"(?:^|\| *)", r"(?=\||$)") if "|" in page.text else ("^", "$")
     for name, label in LABELS.items():
         pattern = (
-            rf"^(?:{label})(?: +\([A-Z]{{3}}\))?(?: *: *| +)"
-            rf"((?=(?:[A-Z]{{3}} *)?[-+−($€£0-9]).+?) *$"
+            rf"{start}(?:{label})(?: +\([A-Z]{{3}}\))?(?: *: *| +)"
+            rf"((?=(?:[A-Z]{{3}} *)?[-+−($€£0-9])[^|\n]+?) *{end}"
         )
         found[name] = list(page.find(pattern))
         if name in ("discount", "fees"):
@@ -73,12 +75,12 @@ def amount_spans(page: SearchPage) -> dict[str, list[Span]]:
         page.find(rf"^(?:total +)?(?:VAT|tax)(?: +rate)? *:? *\(?({_RATE})\)?(?: *:| +|$)")
     )
     labels = "|".join(LABELS.values())
-    prefix = rf"^(?:{labels})(?: *: *| +)"
+    prefix = rf"{start}(?:{labels})(?: *: *| +)"
     found["currency"] = [
-        *page.find(rf"^(?:{labels}) +\(([A-Z]{{3}})\) *:? *{NUMBER} *$"),
+        *page.find(rf"{start}(?:{labels}) +\(([A-Z]{{3}})\) *:? *{NUMBER} *{end}"),
         *page.find(r"\ball +prices +in +([A-Z]{3}) *$"),
-        *page.find(prefix + rf"([A-Z]{{3}}) *{NUMBER} *$"),
-        *page.find(prefix + rf"{NUMBER} *([A-Z]{{3}}) *$"),
+        *page.find(prefix + rf"([A-Z]{{3}}) *{NUMBER} *{end}"),
+        *page.find(prefix + rf"{NUMBER} *([A-Z]{{3}}) *{end}"),
     ]
     return found
 

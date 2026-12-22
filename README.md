@@ -1,6 +1,6 @@
-# DocuMind · Invoice and bank statement extraction for Python
+# DocuMind · Invoice, bank statement and passport extraction for Python
 
-Parse English invoices and bank statements from **PDF, PNG and JPEG** files.
+Read invoices, bank statements and passport identity pages from **PDF, PNG and JPEG** files.
 DocuMind extracts line items and transactions, checks totals and balances,
 and highlights the original text behind each value. It runs locally with
 optional offline OCR. No API key is required.
@@ -9,14 +9,15 @@ optional offline OCR. No API key is required.
 
 ## Architecture
 
-**Phase 6 is in development in this checkout.** RapidOCR reads scanned pages. Python
-reconstructs tables, combines wording with row values to interpret unfamiliar
-headings, links shipments and checks charges. If you enable local
-AI, Qwen can suggest what an unfamiliar column or tariff heading means, or
-interpret a short service or storage clause. Python verifies each suggestion
-against the printed evidence and performs all calculations.
-The published **0.1.0a3** installer can set up Qwen, but that release does
-not invoke it during scans.
+**New in [0.1.0a4](docs/release.md)** · [Scan a passport](#passport-review),
+restrict the document types your application accepts, or [enable local Qwen](#enable-local-qwen)
+for unclear invoice headings and billing terms. The [review app](#local-review-app)
+also includes a Developer tab with setup guides, examples and benchmarks.
+
+DocuMind reads selectable PDF text directly. With OCR enabled, it reads image
+regions locally and keeps the source location for each field. The scanner
+routes each document to its own checks. Only invoices can use the optional
+Qwen fallback. Python verifies the evidence and calculates the amounts.
 
 ```mermaid
 flowchart TD
@@ -28,9 +29,20 @@ flowchart TD
     Mixed --> Evidence
     OCR --> Evidence
 
-    Evidence -->|Invoice| Signals["Check headings, billing labels,<br/>charge rows and totals together"]
+    Evidence --> Kind{"Auto-detect or verify selected type<br/>and check allowed types"}
+    Kind -->|Unclear| Retry["Return unknown for review<br/>Ask for a type or clearer input"]
+    Kind -->|Disabled or conflicting| Stop["Stop before field extraction"]
+    Kind -->|Passport| Passport["Read visible identity fields and TD3 lines"]
+    Passport --> MRZ["Check digits, dates and agreement locally"]
+    MRZ --> Back{"Second page?"}
+    Back -->|No| Result
+    Back -->|Yes| Match{"Address page with matching passport number?"}
+    Match -->|Yes| Family["Read family, address and previous passport fields"]
+    Match -->|No| Stop
+    Family --> Result
+    Kind -->|Invoice| Signals["Check headings, billing labels,<br/>charge rows and totals together"]
     Signals --> Rules["Separate measurements, charges and summaries<br/>Check headings against rows and terms"]
-    Evidence -->|Bank statement| Statement["Read transactions and<br/>reconcile balances"]
+    Kind -->|Bank statement| Statement["Read transactions and<br/>reconcile balances"]
 
     Rules --> First["Check arithmetic, service terms and totals separately"]
     First --> Route{"Unresolved column<br/>or billing term?"}
@@ -43,13 +55,15 @@ flowchart TD
     Verify -->|Yes| Validate["Link waybills and shipment records<br/>Check rates, amounts, payments and totals"]
     Verify -->|No, timeout or unavailable| Gap["Flag unresolved items<br/>for human review"]
     Gap -->|Check supported items| Validate
-    Validate --> Coverage["Report discrepancies, unreadable pages<br/>and checks missing evidence"]
-    Coverage --> Result["JSON with evidence<br/>and check results"]
+    Validate --> Coverage["Report mismatches and coverage gaps"]
+    Coverage -->|Calculation available| Suggest["Show printed and calculated amounts,<br/>difference and calculation basis"]
+    Suggest --> Result
+    Coverage -->|Other checks| Result["JSON with evidence<br/>and check results"]
     Statement --> Result
     Result --> Review["Human review"]
-    Review -->|Correct a value| Edit["Save the edit and<br/>rerun checks"]
+    Review -->|Apply or reset| Edit["Keep the original evidence<br/>and rerun checks on the draft"]
     Edit --> Review
-    Review -->|Export in the web app| Export["JSON with evidence<br/>or CSV rows"]
+    Review -->|Export in the web app| Export["Redacted passport JSON by default<br/>Financial JSON or CSV"]
 
     classDef source fill:#e6f4ff,stroke:#3975a3,color:#143654
     classDef check fill:#dff6ee,stroke:#198371,color:#104c42
@@ -57,8 +71,8 @@ flowchart TD
     classDef ai fill:#eee8ff,stroke:#7953ba,color:#392267
     class Input,Native,Mixed,OCR,Evidence source
     class Route,Context,LLM,Verify ai
-    class Validate,Statement,Coverage,Result check
-    class Review,Edit,Gap review
+    class Validate,Statement,MRZ,Coverage,Result check
+    class Review,Edit,Gap,Suggest review
 ```
 
 For example, a shipment has six days in storage. Its terms say “1 complimentary
@@ -76,12 +90,12 @@ runs from a checkout and requires a separate build.
 
 | What you need | Install command |
 |---|---|
-| Selectable PDF text, tables and financial checks | `python -m pip install documind-extract==0.1.0a3` |
-| All of the above plus local OCR for images and scanned PDFs | `python -m pip install "documind-extract[ocr]==0.1.0a3"` |
-| SDK, CLI and optional Qwen runtime for experiments | `uvx --from documind-extract==0.1.0a3 documind-install` |
+| Selectable PDF text, tables and financial checks | `python -m pip install documind-extract==0.1.0a4` |
+| All of the above plus local OCR for images and scanned PDFs | `python -m pip install "documind-extract[ocr]==0.1.0a4"` |
+| SDK, CLI and local Qwen for invoice interpretation | `uvx --from documind-extract==0.1.0a4 documind-install` |
 
 Use a virtual environment for either pip command. Choose OCR if you need to
-read scanned pages. **The PyPI commands above install 0.1.0a3.**
+read scanned pages.
 The [model installer](#install-documind-with-a-local-model) sets up a separate
 environment and does not include OCR.
 
@@ -91,7 +105,7 @@ Use Python 3.11+ in a virtual environment. Install the developer preview and
 download a [synthetic invoice](tests/fixtures/synthetic/binding.pdf) with two charges.
 
 ```sh
-python -m pip install documind-extract==0.1.0a3
+python -m pip install documind-extract==0.1.0a4
 curl -fL https://raw.githubusercontent.com/amyLite/DocuMind/main/tests/fixtures/synthetic/binding.pdf -o binding.pdf
 documind scan binding.pdf --type invoice
 ```
@@ -129,8 +143,7 @@ values. Every completed scan in this preview requires human review.
 
 ## Table discovery and verification
 
-Version 0.1.0a3 adds invoice tables, cross-page links and validation coverage
-to the SDK and CLI. A table retains its printed headings, rows and empty cells.
+The SDK and CLI expose invoice tables, cross-page links and validation coverage. A table retains its printed headings, rows and empty cells.
 A matching identifier can connect a charge to a separate reference table.
 See the [layout tests and limitations](docs/phase-2.md#table-discovery-and-verification).
 
@@ -169,10 +182,13 @@ individually checked. A passing subtotal alone cannot verify each price.
    enabled, process image-only pages or combine native text with a scanned
    region. An image that needs OCR raises `EngineUnavailableError` when no
    engine is configured.
-2. **Find the evidence.** Cross-check unfamiliar invoice headings against
+2. **Select the document type.** Auto-detect uses document evidence. A
+   manual choice still checks for conflicts. Passport review compares
+   the visible details with the machine-readable zone (MRZ). For invoices,
+   cross-check unfamiliar invoice headings against
    billing labels, charge tables or totals. Keep measurements, charges and
    summary tables separate. Each observation retains its page and position.
-3. **Resolve unclear labels.** With [local AI enabled](#try-m13-from-this-checkout),
+3. **Resolve unclear labels.** With [local AI enabled](#enable-local-qwen),
    DocuMind can ask Qwen for one mapping. Verified mappings use the original
    cells. An ambiguous answer leaves a gap for the reviewer.
 4. **Check the amounts.** Compare line calculations, totals, payments and
@@ -185,15 +201,15 @@ individually checked. A passing subtotal alone cannot verify each price.
    result. A passing calculation can still use the wrong printed quantity.
 6. **Review and export.** Use [the browser](#review-a-mismatch) or
    `review_document` to record corrections and rerun checks. The browser
-   exports JSON with the original evidence or CSV rows for a spreadsheet.
+   offers JSON and, for financial documents, CSV rows for a spreadsheet.
 
 ## Install DocuMind with a local model
 
-For local model experiments, install [uv](https://docs.astral.sh/uv/getting-started/installation/)
+For optional invoice interpretation, install [uv](https://docs.astral.sh/uv/getting-started/installation/)
 and run this command in PowerShell or a macOS or Linux terminal.
 
 ```sh
-uvx --from documind-extract==0.1.0a3 documind-install
+uvx --from documind-extract==0.1.0a4 documind-install
 ```
 
 Setup installs the SDK, CLI and [llama-cpp-python](https://github.com/abetlen/llama-cpp-python)
@@ -218,7 +234,22 @@ Linux or macOS. It includes the SDK wheel and still needs internet access
 for dependencies and weights. From a developer checkout, `python3 install.py`
 sets up an editable installation in the project's `.venv`.
 
-### Try M13 from this checkout
+### Enable local Qwen
+
+After the one-command setup above, run a digital invoice through the
+installed CLI. Choose the command for your platform.
+
+```sh
+# macOS or Linux
+~/.documind/venv/bin/documind scan invoice.pdf --type invoice --ai auto
+```
+
+```powershell
+# Windows PowerShell
+& "$HOME\.documind\venv\Scripts\documind.exe" scan invoice.pdf --type invoice --ai auto
+```
+
+For the browser app and examples, work from the repository root.
 
 Run `python3 install.py` once for local AI, then activate the checkout's
 `.venv`. For image-only PDFs, PNGs or JPEGs, also install RapidOCR in that
@@ -238,8 +269,8 @@ documind scan invoice.pdf --ocr rapidocr --ai auto
 python examples/invoice.py invoice.pdf --ocr rapidocr --ai auto
 ```
 
-In the local app, open **Help** before uploading and select **Use local Qwen
-for unclear table columns and billing terms**. Open **Checks** to see whether
+In the local app, open **Scan settings** before uploading and select **Use local Qwen**
+for unclear table columns and billing terms. Open **Checks** to see whether
 Qwen was skipped, helped map a value or left a gap. API clients can send the
 multipart field `ai=auto`. AI is off by default.
 
@@ -252,6 +283,78 @@ your draft. A scanned invoice can use RapidOCR and
 skip Qwen entirely when Python recognizes the layout and terms. Bank
 statements skip Qwen. Missing text, conflicting identifiers and unsupported
 conditions still require review.
+
+## Passport review
+
+Use the [local review app](#local-review-app) or install the SDK with
+`python -m pip install "documind-extract[ocr]==0.1.0a4"`. Leave **Document type** on
+**Auto-detect** or select **Passport** before uploading. Use one TD3
+identity page with both machine-readable lines visible. For a two-page
+PDF, put this page first. DocuMind can recognize a supplementary address
+page with family or previous-passport labels and the same passport number
+as the check-digit-verified MRZ number. Use **Front** and **Back** or the
+preview arrows to review both pages. If the pages cannot be matched,
+upload the identity page alone. Two separate photos must first be combined
+into a PDF with the identity page first.
+Passport scans skip invoice AI even if enabled in **Scan settings**.
+
+The back page supports the repeated passport number, father or guardian,
+mother, spouse, multiline address, labelled postal code, file number, and
+previous passport number, issue date and place when present. Each value
+links to its source. Multiline addresses include additional source boxes.
+The printed nationality and the MRZ code are separate observations. A
+full nationality name can require manual comparison with a three-letter code.
+
+```python
+from documind_extract import DocumentScanner
+
+scanner = DocumentScanner(
+    ocr="rapidocr",
+    allowed_document_types=["invoice", "bank_statement", "passport"],
+)
+result = scanner.scan("passport.pdf", document_type="passport")
+print(result.document_type, result.status)
+for check in result.checks:
+    print(check.id, check.outcome)
+```
+
+Omit `allowed_document_types` to enable all supported types. Use
+`allowed_document_types=["passport"]` for a passport-only intake.
+Omit `document_type` for automatic detection. A conflicting selection
+raises `DocumentTypeMismatchError`. An excluded type raises
+`DocumentTypeDisabledError`. Both inherit from `InvalidDocumentError`.
+An uncertain automatic result has `document_type="unknown"` and no fields.
+Applications that assumed every non-statement was an invoice should branch
+on the returned type. Financial results keep schema 1.0. Passport and
+unknown results use 1.1. Update strict clients before consuming them.
+
+The CLI emits **unredacted** JSON. Run it only in a private terminal.
+The optional server setting below limits the selector, API and worker
+to passports. Restart without the setting to restore all types.
+
+```sh
+documind scan passport.jpg --type passport --ocr rapidocr
+DOCUMIND_DOCUMENT_TYPES=passport python -m apps.api
+```
+
+Select a value in **Personal details** or **Document details** to inspect
+its source and compare the MRZ. **Checks** shows the original lines, check
+digits, expiry and date consistency. Correct a value using **Apply** and
+restore it using **Reset**. Enter dates as `YYYY-MM-DD`. Edits recheck the
+draft without OCR. Missing or ambiguous years remain unresolved. Check
+the source when glare, truncation or transliteration affects the result.
+
+**Privacy.** The original preview, SDK and HTTP results include personal
+data. Avoid logging them. Browser export defaults to field names and check
+outcomes. Including identity values and original text requires confirmation
+for each download. Clear ends the session. Downloaded files remain on disk.
+These checks do not authenticate a passport, read a chip or verify identity.
+
+See the [passport layout study](docs/passport-layouts.md) for ten public
+examples, observed gaps and multilingual caption tests. Coverage is
+strongest with readable Latin-script values and a complete MRZ. See the
+[Phase 7 results and limitations](docs/phase-7-results.md). From a development
+checkout, run `python -m benchmarks.phase7` or add `--ocr` for simulated scans.
 
 ### Phase 6 · Fast discrepancy checks
 
@@ -324,6 +427,12 @@ Select the flagged total to inspect the AED 800.00 difference before deciding
 whether to correct it. [Run the app locally](#local-review-app) and open
 **Total mismatch** to try it yourself.
 
+If an invoice lists **Total due** without a separate gross total or payment,
+DocuMind compares it with the subtotal, adjustments and tax. Select
+**Mismatch** to see the calculation and difference. Check for an unlisted
+payment or credit, then choose **Use calculated amount** to fill the editor.
+**Apply** updates the draft. **Reset** restores the printed amount.
+
 [![DocuMind highlights the invoice total and shows the expected amount beside the PDF](docs/review-example.png)](#review-a-mismatch)
 
 ## Local review app
@@ -346,6 +455,24 @@ Installation requires internet access. The compiled client, fonts and PDF
 viewer run locally. **Open the URL printed in the terminal.**
 For selectable-text PDFs only, install `.[server]`. The UI reports when the
 optional RapidOCR runtime or verified assets are unavailable.
+
+### Developer tab
+
+Open **Developer** in the navigation bar or append `/#developer` to the server
+address. Press `/` to search setup instructions, document examples, SDK and
+API references, and test commands. Select **Windows** for PowerShell or
+**macOS / Linux** for shell commands. The HTTP examples use the current server
+address. You can download synthetic sample PDFs from the running app.
+
+Under **Tests & benchmarks**, open **DocuMind vs Azure Document Intelligence**
+to estimate processing time and API fees for 1,000 single-page invoices, passports
+or an even split. The comparison uses separate benchmarks. For passport batches,
+enter your own Azure timing to estimate time saved. Adjust the Azure rate to
+match your region and plan. The calculator runs locally.
+
+Select **Scanner** to return to your review with edits intact. Reloading the
+page clears the in-memory session. The guides are bundled with the local app.
+External project links and dependency installation require internet access.
 
 ### Start the app again
 
@@ -483,13 +610,13 @@ curl -fsS -F file=@tests/fixtures/synthetic/conflict.pdf -F document_type=invoic
 ```
 
 `POST /v1/scan` accepts one multipart file, optional `document_type` (`auto`,
-`invoice` or `bank_statement`) and optional `locale` (`en-US` or `en-GB`). This checkout also accepts
+`invoice`, `bank_statement` or `passport`) and optional `locale` (`en-US` or `en-GB`). This checkout also accepts
 `ai=auto` or `ai=off` (default). It returns a standard
 SDK `ScanResult`. `POST /v1/validate` takes JSON containing the original
 `result` and a list of `edits`. Each edit has a `field`, a string `value` and an
 optional zero-based `row` for a line item or transaction. Send all current edits on each request.
 Use ISO dates and decimal amounts. An empty list restores the scan's values.
-Use `review_document(result, edits)` in Python for either document type.
+Use `review_document(result, edits)` in Python for any supported document type.
 Evidence supplied by clients is untrusted. Re-scan the file before any automated posting.
 
 The local service accepts one scan at a time. It checks signatures, limits files
@@ -545,9 +672,9 @@ from [PyPI](https://pypi.org/project/documind-extract/) with the core SDK or
 the optional OCR runtime.
 
 ```sh
-python -m pip install documind-extract==0.1.0a3
+python -m pip install documind-extract==0.1.0a4
 # Optional local OCR
-python -m pip install 'documind-extract[ocr]==0.1.0a3'
+python -m pip install 'documind-extract[ocr]==0.1.0a4'
 ```
 
 For development from a checkout, use `python -m pip install -e .` or
@@ -627,9 +754,9 @@ python examples/invoice.py tests/fixtures/synthetic/conflict.pdf
 
 ## Scan your own file
 
-In the app, open **Help** before uploading to set the date format for
+In the app, open **Scan settings** before uploading to set the date format for
 ambiguous slash dates. Drop one file onto the upload area or select
-**Choose file**. The app detects invoices and bank statements automatically.
+**Choose file**. The app detects invoices, bank statements and passport identity pages automatically.
 
 Replace the sample path with your file’s location.
 If you put a file named `invoice.pdf` in the project's `examples` folder,
@@ -645,7 +772,7 @@ python examples/invoice.py --help
 | Option | When to use it |
 |---|---|
 | `--ocr rapidocr` | Enable OCR on pages that need it. A digital PDF can still produce a `native` result. |
-| `--ai auto` | In the [M13 checkout](#try-m13-from-this-checkout), allow one verified local Qwen fallback for unclear table columns or billing terms. Defaults to `off`. |
+| `--ai auto` | [Enable local Qwen](#enable-local-qwen) for one verified fallback for unclear table columns or billing terms. Defaults to `off`. |
 | `--ocr tesseract` or `--ocr paddle` | Choose an [alternative engine](#install-and-compare-all-three-engines) after setup. |
 | `--rotation` | Set clockwise correction on OCR pages to `0`, `90`, `180` or `270` degrees. |
 | `--locale en-GB` or `--locale en-US` | Interpret slash dates as day/month/year or month/day/year. |
@@ -899,7 +1026,10 @@ arithmetic checks require review. Accuracy and confidence have yet to be calibra
   describe the outstanding balance. When only the balance is printed, the app
   displays it as **Total due** and the SDK leaves `total` null. If calculated
   charges differ from the balance with no printed payment or gross total,
-  `unexplained_balance_difference` prompts review. No payment is inferred.
+  `calculated_balance` flags a mismatch and suggests the amount based on the
+  listed charges. `unexplained_balance_difference` reminds the reviewer to
+  check for an unlisted payment or credit before applying the suggestion.
+  The original balance is preserved and no payment is inferred.
 - Calculations use Decimal. Computed line amounts round once at currency
   precision, with halfway cases rounded away from zero (`ROUND_HALF_UP`).
   Other financial checks compare exact amounts in one currency. Missing or ambiguous

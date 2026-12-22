@@ -4,10 +4,12 @@ import {
   Check,
   CheckCircle2,
   ChevronDown,
+  ChevronRight,
   CircleHelp,
   Download,
   FileJson,
   FileSpreadsheet,
+  FileText,
   Pencil,
   RotateCcw,
   X,
@@ -54,7 +56,7 @@ const names: Record<string, string> = {
   items_sum: 'Line items subtotal',
   page_subtotals_sum: 'Combined shipment subtotals',
   payment_balance: 'Payment balance',
-  calculated_balance: 'Calculated balance',
+  calculated_balance: 'Total due',
   net_sum: 'Net amount',
 }
 const cargoChecks: Record<string, string> = {
@@ -268,18 +270,11 @@ export function Workspace({ file, scan, ai, phase, clear, onEdit }: {
   }
   const problem = (c: Cell) => {
     if (noGross(c)) return ''
-    if (gaps.has(keyOf(c)) && !failedTargets.has(keyOf(c))) return 'Check'
-    if (advisory(c) && !failedTargets.has(keyOf(c))) return 'Check'
-    if (balanceGap && c.key === 'balance_due') return 'Check'
-    return failedTargets.has(keyOf(c))
-      ? 'Mismatch'
-      : c.value != null
-        ? ''
-        : c.original?.candidates.length
-          ? 'Conflict'
-          : c.original
-            ? 'Unclear'
-            : 'Missing'
+    if (failedTargets.has(keyOf(c))) return 'Mismatch'
+    if (gaps.has(keyOf(c)) || advisory(c) || (balanceGap && c.key === 'balance_due')) return 'Check'
+    if (c.value != null) return ''
+    if (c.original?.candidates.length) return 'Conflict'
+    return c.original ? 'Unclear' : 'Missing'
   }
   const flagged = cells.filter(problem)
   const fields = cells
@@ -584,6 +579,7 @@ export function Workspace({ file, scan, ai, phase, clear, onEdit }: {
       }}
     >
       <div className="filebar">
+        <FileText />
         <strong title={file.name}>{file.name}</strong>
         <div className="spacer" />
         <button onClick={clear} aria-label="Clear session">
@@ -655,13 +651,16 @@ export function Workspace({ file, scan, ai, phase, clear, onEdit }: {
                       ? 'Charges and total due differ'
                       : problem(first) + ' ' + label(first.key).toLowerCase()}
                 </strong>
-                {issue?.id === 'invoice_sum'
-                  ? 'Check the gross total against the subtotal, adjustments and tax.'
-                  : !issue && balanceGap
-                    ? 'Check for a payment, credit or adjustment.'
-                    : 'Select to inspect the source and correct the value.'}
+                <span className="notice-hint">
+                  {issue?.id === 'invoice_sum'
+                    ? 'Check the gross total against the subtotal, adjustments and tax.'
+                    : balanceGap && first.key === 'balance_due'
+                      ? 'Check for a payment, credit or adjustment.'
+                      : 'Select to inspect the source and correct the value.'}
+                </span>
               </span>
-              <span className="count">{flagged.length}</span>
+              {flagged.length > 1 && <span className="count">{flagged.length} flagged</span>}
+              <ChevronRight className="inspect-arrow" />
             </button>
           ) : coverage?.gaps.length ? (
             <button className="notice" onClick={() => setTab('Checks')}>

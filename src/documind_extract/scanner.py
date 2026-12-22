@@ -1,7 +1,7 @@
 """Local SDK entry point. Load an OCR runtime only when selectable text is insufficient."""
 
 import logging
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from dataclasses import replace
 from importlib.metadata import version
 from itertools import chain
@@ -10,8 +10,15 @@ from pathlib import Path
 from time import perf_counter
 from typing import Literal
 
-from .errors import DocumentLimitError, EngineUnavailableError, InvalidDocumentError
-from .extract.classify import statement_route
+from .errors import (
+    DocumentLimitError,
+    DocumentTypeDisabledError,
+    EngineUnavailableError,
+    InvalidDocumentError,
+    MultipleDocumentsError,
+)
+from .extract.classify import enabled_types, passport_evidence, passport_supplement
+from .extract.classify import route as route_document
 from .extract.invoice import PageLayouts, extract_invoice
 from .extract.relations import link_tables
 from .extract.statement import extract_statement
@@ -22,7 +29,16 @@ from .ocr.base import OcrEngine
 from .ocr.page import OcrPage, SearchPage
 from .ocr.preprocess import prepare
 from .ocr.retry import retry_amount
-from .schemas import BoundingBox, Field, ScanResult, Table
+from .schemas import (
+    DOCUMENT_TYPES,
+    EXTENDED_SCHEMA_VERSION,
+    BoundingBox,
+    Field,
+    Page,
+    ScanMode,
+    ScanResult,
+    Table,
+)
 from .validate.coverage import coverage
 from .validate.invoice import validate_invoice
 from .validate.statement import validate_statement
@@ -33,13 +49,21 @@ _RETRY_DEADLINE_SECONDS = 55
 _OCR_THRESHOLD = 0.85
 
 
+def _complete_native_passport(text: str) -> bool:
+    from .extract.passport.mrz import lower_line, normalized, upper_line
+
+    lines = [normalized(row) for row in text.splitlines()]
+    return any(map(upper_line, lines)) and any(map(lower_line, lines)) and len(lines) > 3
+
+
 class DocumentScanner:
-    """Scan local invoices and bank statements. OCR is opt-in and model initialization is lazy."""
+    """Scan invoices, bank statements and passports with an optional matching back page."""
 
     def __init__(
         self,
         *,
         offline: bool = True,
+        allowed_document_types: Collection[str] | None = None,
         ai: Literal["off", "auto"] = "off",
         max_pages: int = 10,
         max_bytes: int = 15_000_000,
@@ -54,6 +78,7 @@ class DocumentScanner:
             raise ValueError("max_bytes must be positive")
         if ai not in ("off", "auto"):
             raise ValueError("ai must be off or auto")
+        self.allowed_document_types = enabled_types(allowed_document_types)
         self._ai = ai
         self.max_pages = max_pages
         self.max_bytes = max_bytes
@@ -74,14 +99,16 @@ class DocumentScanner:
         self,
         source: str | PathLike[str] | bytes,
         *,
-        document_type: Literal["auto", "invoice", "bank_statement"] = "auto",
+        document_type: ScanMode = "auto",
         locale: str | None = None,
         rotation: int | None = None,
         _preview: Callable[[ScanResult], None] | None = None,
     ) -> ScanResult:
         """Rotation overrides automatic orientation in clockwise degrees on OCR pages."""
-        if document_type not in ("auto", "invoice", "bank_statement"):
+        if document_type not in ("auto", *DOCUMENT_TYPES):
             raise InvalidDocumentError("Unsupported document type")
+        if document_type != "auto" and document_type not in self.allowed_document_types:
+            raise DocumentTypeDisabledError("Document type is disabled")
         if locale not in (None, "en-US", "en-GB"):
             raise ValueError("Supported date locales are en-US and en-GB")
         if rotation not in (None, 0, 90, 180, 270):
@@ -138,7 +165,11 @@ class DocumentScanner:
                 times["native"] += (perf_counter() - before) * 1000
                 if not page.text.strip() or (page.suspect and self._ocr is not None):
                     yield recognize(page.number)
-                elif page.body_region and self._ocr is not None:
+                elif (
+                    page.body_region
+                    and self._ocr is not None
+                    and not (passport_evidence(page.text) and _complete_native_passport(page.text))
+                ):
                     yield recognize(page.number, page)
                 else:
                     yield page
@@ -148,8 +179,83 @@ class DocumentScanner:
         extracting = perf_counter()
         stream = routed_pages()
         first = next(stream)
-        statement = statement_route(first.text, document_type)
-        documents = chain([first], stream)
+        prefix = [first]
+        kind = route_document(first.text, document_type, self.allowed_document_types)
+        # An invoice can start with an unlabelled register or adjustment schedule.
+        if kind == "unknown" and not passport_evidence(first.text) and document_type != "passport":
+            for extra in stream:
+                prefix.append(extra)
+                if passport_evidence(extra.text):
+                    raise MultipleDocumentsError("Submit the passport identity page separately")
+                kind = route_document(extra.text, document_type, self.allowed_document_types)
+                if kind != "unknown":
+                    break
+        if kind == "unknown" and document_type != "auto":
+            raise InvalidDocumentError("Insufficient evidence for the selected document type")
+        if kind in ("passport", "unknown"):
+            first_page = Page(number=1, method=first.method)
+            if kind == "unknown":
+                result = ScanResult(
+                    schema_version=EXTENDED_SCHEMA_VERSION,
+                    document_type="unknown",
+                    pages=tuple(Page(number=p.number, method=p.method) for p in prefix),
+                    fields={},
+                    review_reasons=("document_type_uncertain",),
+                    engine_versions=engines,
+                    timings_ms=times,
+                )
+            else:
+                from .extract.passport import extract_passport
+                from .validate.passport import validate_passport
+
+                passport_fields, notices = extract_passport(
+                    first, data, self._engine, started, times
+                )
+                extra_page = next(stream, None)
+                validated = perf_counter()
+                times["extract"] = max(0.0, (validated - started) * 1000 - sum(times.values()))
+                passport_checks = validate_passport(passport_fields)
+                passport_pages = [first_page]
+                if extra_page is not None:
+                    from .extract.passport.supplement import extract_supplement
+
+                    number = passport_fields.get("mrz_passport_number")
+                    outcomes = {c.id: c.outcome for c in passport_checks}
+                    if (
+                        not number
+                        or not isinstance(number.value, str)
+                        or outcomes.get("mrz_passport_number") != "pass"
+                        or outcomes.get("compare_passport_number") == "fail"
+                        or not passport_supplement(extra_page.text, number.value)
+                        or next(stream, None) is not None
+                    ):
+                        raise MultipleDocumentsError("Submit one passport identity page")
+                    passport_fields.update(extract_supplement(extra_page, number.value))
+                    passport_pages.append(Page(number=extra_page.number, method=extra_page.method))
+                    passport_checks = validate_passport(passport_fields)
+                times["validate"] = (perf_counter() - validated) * 1000
+                result = ScanResult(
+                    schema_version=EXTENDED_SCHEMA_VERSION,
+                    document_type="passport",
+                    pages=tuple(passport_pages),
+                    fields=passport_fields,
+                    warnings=notices,
+                    checks=passport_checks,
+                    review_reasons=("passport_review_required", *notices),
+                    engine_versions=engines,
+                    timings_ms=times,
+                )
+            result.timings_ms["total"] = (perf_counter() - started) * 1000
+            return result
+
+        def remaining() -> Iterator[SearchPage]:
+            for page in stream:
+                if passport_evidence(page.text):
+                    raise MultipleDocumentsError("Submit the passport identity page separately")
+                yield page
+
+        statement = kind == "bank_statement"
+        documents = chain(prefix, remaining())
         warnings: tuple[str, ...] = ()
         items: tuple[dict[str, Field | None], ...] = ()
         transactions: tuple[dict[str, Field | None], ...] = ()

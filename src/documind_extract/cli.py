@@ -8,11 +8,13 @@ from pathlib import Path
 
 from .errors import DocuMindError
 from .scanner import DocumentScanner
+from .schemas import DOCUMENT_TYPES
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        prog="documind", description="Extract financial documents locally."
+        prog="documind",
+        description="Read invoices, bank statements and passport identity pages locally.",
     )
     parser.add_argument(
         "--version", action="version", version=f"%(prog)s {version('documind-extract')}"
@@ -20,7 +22,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     scan = commands.add_parser("scan", help="Read a PDF, PNG or JPEG and print a JSON result.")
     scan.add_argument("document", type=Path)
-    scan.add_argument("--type", choices=("auto", "invoice", "bank_statement"), default="auto")
+    scan.add_argument("--type", choices=("auto", *DOCUMENT_TYPES), default="auto")
     scan.add_argument(
         "--ai",
         choices=("off", "auto"),

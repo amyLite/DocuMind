@@ -1,6 +1,6 @@
 # DocuMind Extract
 
-Extract **invoice line items and bank statement transactions** from PDFs, PNGs
+Extract **invoice line items, bank transactions and passport fields** from PDFs, PNGs
 and JPEGs with Python or the command line. DocuMind reads selectable text
 directly and can run OCR locally on scans. It checks the arithmetic and links
 each observed value to the original text, page and bounding box.
@@ -15,17 +15,16 @@ For selectable PDFs, install the SDK and CLI in a Python 3.11+ virtual
 environment. No repository checkout is required.
 
 ```sh
-python -m pip install documind-extract==0.1.0a3
+python -m pip install documind-extract==0.1.0a4
 ```
 
 For image-only documents, choose the [OCR extra](https://github.com/amyLite/DocuMind#check-which-pages-used-ocr)
-and enable RapidOCR in your scan. The optional Qwen installer is for local
-model experiments. Extraction and financial checks run without a language model.
+and enable RapidOCR in your scan. Local Qwen is optional for invoices.
 
-**New in 0.1.0a3** — Inspect original invoice tables, follow cross-page
-references and see which rows received an individual check. The
-[release notes](https://github.com/amyLite/DocuMind/blob/main/docs/release.md)
-also cover the review app and upgrade steps.
+**New in 0.1.0a4** · Scan a passport, restrict accepted document types,
+or use local Qwen to interpret unfamiliar invoice labels. Review calculated
+amounts when the printed balance differs from the listed charges.
+[Read the release notes](https://github.com/amyLite/DocuMind/blob/main/docs/release.md).
 
 ## Extract your first invoice
 
@@ -129,6 +128,42 @@ The difference is **expected minus observed**. A negative difference means
 the calculated amount is lower. A failed check identifies a disagreement.
 Review the inputs to determine which value needs correction.
 
+When **Total due** differs from the charges and no separate gross total
+or payment is printed, look for a failed `calculated_balance` check.
+Its suggestion assumes there is no unlisted payment or credit. Verify that
+assumption before editing `balance_due`. The original scan stays unchanged.
+
+## Scan a passport
+
+Install the OCR extra for a scanned PDF or photo. Use one TD3 passport
+identity page with both machine-readable lines visible. A second page in
+the same PDF can contain address and family details if it has a matching
+passport number and supported labels.
+
+```sh
+python -m pip install "documind-extract[ocr]==0.1.0a4"
+```
+
+```python
+from documind_extract import DocumentScanner
+
+scanner = DocumentScanner(ocr="rapidocr", allowed_document_types=["passport"])
+result = scanner.scan("passport.pdf", document_type="passport")
+for check in result.checks:
+    print(check.id, check.outcome)
+```
+
+Omit `allowed_document_types` to enable all three document types. Omit
+`document_type` to detect the type automatically. Handle `unknown` when
+the evidence is inconclusive. Passport and unknown results use schema
+1.1. Financial results keep schema 1.0.
+
+**Privacy** · SDK and CLI results contain personal data. Avoid logging
+them. The browser defaults to a redacted passport export. Check digits and
+agreement with the machine-readable zone help spot reading errors. They
+cannot establish authenticity or verify someone's identity.
+[Passport inputs and limitations](https://github.com/amyLite/DocuMind#passport-review)
+
 ## Read a bank statement
 
 This [two-page statement](https://github.com/amyLite/DocuMind/blob/main/tests/fixtures/synthetic/statement.pdf)
@@ -160,7 +195,7 @@ Install the optional RapidOCR runtime and its bundled models. The first
 installation and sample download need internet access. Scanning runs locally.
 
 ```sh
-python -m pip install 'documind-extract[ocr]==0.1.0a3'
+python -m pip install 'documind-extract[ocr]==0.1.0a4'
 curl -fL https://raw.githubusercontent.com/amyLite/DocuMind/main/tests/fixtures/synthetic/rotated.png -o rotated.png
 ```
 
@@ -182,12 +217,13 @@ for other engines.
 ## Scan from the terminal
 
 Use the samples above or substitute your own files. The CLI writes JSON to
-standard output. The last scan requires the OCR extra.
+standard output. The image examples require the OCR extra. Run the passport command only in a private terminal.
 
 ```sh
 documind scan binding.pdf --type invoice > invoice.json
 documind scan statement.pdf --type bank_statement --locale en-GB
 documind scan rotated.png --ocr rapidocr
+documind scan passport.jpg --type passport --ocr rapidocr
 documind scan --help
 ```
 
@@ -222,7 +258,8 @@ Path("result.json").write_text(result.model_dump_json(indent=2), encoding="utf-8
 
 ## Architecture and privacy
 
-[![DocuMind scans native or OCR text, extracts invoice tables or statement transactions, checks amounts and returns evidence for human review](https://raw.githubusercontent.com/amyLite/DocuMind/main/docs/architecture.png)](https://github.com/amyLite/DocuMind#architecture)
+[See the workflow diagram on GitHub](https://github.com/amyLite/DocuMind#architecture)
+for native text extraction, OCR, document routing, optional AI and review.
 
 DocuMind keeps document processing on your machine. The scanner uses
 decimal arithmetic and supported rules for invoice totals, payments and
@@ -235,7 +272,7 @@ With [uv](https://docs.astral.sh/uv/getting-started/installation/) and
 Python 3.11+, run the following command without cloning GitHub.
 
 ```sh
-uvx --from documind-extract==0.1.0a3 documind-install
+uvx --from documind-extract==0.1.0a4 documind-install
 ```
 
 Setup installs DocuMind and the runtime in `.documind/venv` under your home
@@ -250,9 +287,21 @@ destination. This environment is separate from a standard pip install.
 | Linux x64 or ARM64 | CPU | `~/.documind/venv/bin/documind --version` |
 | Apple Silicon macOS | Metal | `~/.documind/venv/bin/documind --version` |
 
-**Qwen is experimental.** Scans do not call it. This installer does not
-include OCR or the web app. To read scanned documents, use the OCR extra
-and pass `ocr="rapidocr"` as shown above.
+**Qwen is off by default.** In the environment created above, run
+`documind scan invoice.pdf --type invoice --ai auto` or use Python.
+
+```python
+from documind_extract import DocumentScanner
+
+result = DocumentScanner(ai="auto").scan("invoice.pdf", document_type="invoice")
+print(result.timings_ms.get("local_ai"), result.warnings)
+```
+
+DocuMind can ask the local model to interpret unclear invoice columns
+or a short billing clause. Python checks the suggestion against the source
+and performs the calculations. Straightforward invoices can skip the model.
+Passports and bank statements always skip it. Install OCR separately for
+scanned inputs. [Setup and usage](https://github.com/amyLite/DocuMind#enable-local-qwen)
 
 ## Review in a browser
 
@@ -265,7 +314,7 @@ The PyPI package provides the SDK and CLI. The web app requires a separate build
 
 ## Supported inputs and troubleshooting
 
-- Use one English invoice or single-account deposit statement per file.
+- Use one English invoice, single-account deposit statement or supported TD3 passport per file.
   Defaults are 10 pages, 15 MB and 16 megapixels per rendered or decoded image.
 - For ambiguous slash dates, pass `locale="en-US"` or `locale="en-GB"`.
   Unfamiliar layouts, faint scans and unlabeled columns can cause omissions.

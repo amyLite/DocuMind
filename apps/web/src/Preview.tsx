@@ -4,8 +4,16 @@ import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist'
 import workerSrc from 'pdfjs-dist/build/pdf.worker.min.mjs?url'
 import type { Scan, Span } from './data'
 
-export function Preview({ file, scan, spans }: { file: File; scan: Scan; spans: Span[] }) {
-  const [page, setPage] = useState(1)
+export function Preview({ file, scan, spans, selectedPage, onPageChange }: {
+  file: File
+  scan: Scan
+  spans: Span[]
+  selectedPage?: number
+  onPageChange?: (page: number) => void
+}) {
+  const [localPage, setPage] = useState(1)
+  const page = selectedPage ?? localPage
+  const navigate = onPageChange ?? setPage
   const [zoom, setZoom] = useState(100)
   const [error, setError] = useState(false)
   const [pdf, setPdf] = useState<PDFDocumentProxy>()
@@ -85,7 +93,7 @@ export function Preview({ file, scan, spans }: { file: File; scan: Scan; spans: 
   return (
     <section className="preview" aria-label="Document preview">
       <div className="tools">
-        <button aria-label="Previous page" disabled={page === 1} onClick={() => setPage(page - 1)}>
+        <button aria-label="Previous page" disabled={page === 1} onClick={() => navigate(page - 1)}>
           <ChevronLeft />
         </button>
         <span>
@@ -94,7 +102,7 @@ export function Preview({ file, scan, spans }: { file: File; scan: Scan; spans: 
         <button
           aria-label="Next page"
           disabled={page === scan.pages.length}
-          onClick={() => setPage(page + 1)}
+          onClick={() => navigate(page + 1)}
         >
           <ChevronRight />
         </button>
@@ -122,7 +130,9 @@ export function Preview({ file, scan, spans }: { file: File; scan: Scan; spans: 
                 alt={
                   scan.document_type === 'bank_statement'
                     ? 'Original statement'
-                    : 'Original invoice'
+                    : scan.document_type === 'passport'
+                      ? 'Original passport'
+                      : 'Original invoice'
                 }
                 onLoad={() => setRendered(1)}
                 onError={() => setError(true)}
@@ -133,7 +143,9 @@ export function Preview({ file, scan, spans }: { file: File; scan: Scan; spans: 
                 aria-label={
                   scan.document_type === 'bank_statement'
                     ? 'Original statement'
-                    : 'Original invoice'
+                    : scan.document_type === 'passport'
+                      ? 'Original passport'
+                      : 'Original invoice'
                 }
                 style={{ visibility: rendered === page ? 'visible' : 'hidden' }}
               />

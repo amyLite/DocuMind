@@ -1,5 +1,24 @@
 # DocuMind Extract release notes
 
+## 0.1.0a4 · Passports and invoice review
+
+- Scan a TD3 passport identity page and an optional matching address page.
+  Compare visible fields with the machine-readable zone and inspect check
+  digits. [Passport guidance](../README.md#passport-review) covers supported
+  inputs, privacy and the limits of these checks.
+- Restrict intake with `DocumentScanner(allowed_document_types=["invoice"])`
+  or allow automatic detection. Handle `passport` and `unknown` results
+  with schema 1.1. Invoices and statements continue to use schema 1.0.
+- Check invoice identifiers, billing conditions and balances. For a Total
+  due mismatch without a listed payment, inspect the calculated amount and
+  verify any unlisted credits before applying a correction.
+- [Enable local Qwen](../README.md#enable-local-qwen) with `ai="auto"` or
+  `--ai auto` for eligible invoice scans. The default remains off.
+- Upgrade with `python -m pip install --upgrade "documind-extract[ocr]==0.1.0a4"`.
+  Omit `[ocr]` for selectable PDFs. The [browser app](../README.md#local-review-app)
+  runs from the repository. Rebuild the frontend and restart the API for
+  passport review, the Developer tab and the updated mismatch editor.
+
 ## 0.1.0a3 · Invoice tables, coverage and local model setup
 
 - Inspect original invoice headers and rows in `ScanResult.tables`. Use

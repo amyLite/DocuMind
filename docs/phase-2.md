@@ -604,7 +604,7 @@ python -m benchmarks.interpret --model-dir /path/to/local/model
 ## M13 Local AI for unresolved invoice terms
 
 **Implemented in the development checkout through M13.13.** The rules work
-with AI off. The published 0.1.0a3 scanner predates these changes.
+with AI off. The 0.1.0a4 SDK includes these changes.
 
 | Step | Work |
 |---|---|
@@ -643,7 +643,7 @@ from the balance after payment.
 ### When local AI runs
 
 Enable `ai="auto"` in the SDK, `--ai auto` in the CLI or the Qwen option in
-**Help** before uploading. The scanner allows one local request per invoice
+**Scan settings** before uploading. The scanner allows one local request per invoice
 with a 15-second timeout. It considers these tasks in order.
 
 1. **Column mapping.** A detected grid must have exactly one missing role

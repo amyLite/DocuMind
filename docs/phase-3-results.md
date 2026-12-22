@@ -107,7 +107,7 @@ CHROME_CHANNEL=chrome npm --prefix apps/web test
 python -m build
 ```
 
-Disable optional inference in Help or use the default SDK mode. For a full rollback, restore the previously tested SDK and corresponding web build together. Preserve original documents and draft exports. Rescan originals to regenerate checks with the restored version. The on-disk scan schema remains 1.0. No data migration or model change is required.
+Disable optional inference in **Scan settings** or use the default SDK mode. For a full rollback, restore the previously tested SDK and corresponding web build together. Preserve original documents and draft exports. Rescan originals to regenerate checks with the restored version. The on-disk scan schema remains 1.0. No data migration or model change is required.
 
 ## Files changed for these milestones
 

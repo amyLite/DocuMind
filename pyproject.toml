@@ -4,12 +4,13 @@ build-backend = "hatchling.build"
 
 [project]
 name = "documind-extract"
-version = "0.1.0a3"
-description = "Extract invoice line items and bank statement transactions from PDFs and images with offline OCR and financial checks."
+version = "0.1.0a4"
+description = "Extract invoices, bank statements and passport data from PDFs and images with local OCR, financial checks and MRZ validation."
 readme = "PYPI.md"
 keywords = [
     "invoice-extraction", "invoice-parser", "bank-statement-parser",
     "pdf-extraction", "ocr", "rapidocr", "financial-data", "document-processing",
+    "passport-extraction", "mrz",
 ]
 classifiers = [
     "Development Status :: 3 - Alpha",

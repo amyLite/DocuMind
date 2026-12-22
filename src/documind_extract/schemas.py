@@ -16,7 +16,11 @@ from pydantic import (
 from pydantic import Field as SchemaField
 
 SCHEMA_VERSION: Literal["1.0"] = "1.0"
-DocumentType = Literal["invoice", "bank_statement", "unknown"]
+DocumentKind = Literal["invoice", "bank_statement", "passport"]
+DocumentType = Literal[DocumentKind, "unknown"]
+ScanMode = Literal[DocumentKind, "auto"]
+DOCUMENT_TYPES: tuple[DocumentKind, ...] = ("invoice", "bank_statement", "passport")
+EXTENDED_SCHEMA_VERSION: Literal["1.1"] = "1.1"
 UnitInterval = Annotated[float, SchemaField(ge=0, le=1)]
 Coordinates = tuple[UnitInterval, UnitInterval, UnitInterval, UnitInterval]
 NonEmpty = Annotated[str, SchemaField(min_length=1, pattern=r"\S")]
@@ -159,7 +163,7 @@ class StorageProposal(_Contract):
 class ScanResult(_Contract):
     """Completed extraction. Missing fields use null instead of fabricated evidence."""
 
-    schema_version: Literal["1.0"] = SCHEMA_VERSION
+    schema_version: Literal["1.0", "1.1"] = SCHEMA_VERSION
     document_type: DocumentType
     status: Literal["review", "accepted"] = "review"
     review_reasons: tuple[NonEmpty, ...] = ("uncalibrated_policy",)
@@ -190,6 +194,34 @@ class ScanResult(_Contract):
         ):
             raise ValueError("Cannot accept unresolved results")
 
+        if self.document_type == "passport" and (
+            self.schema_version != EXTENDED_SCHEMA_VERSION
+            or tuple(page.number for page in self.pages) not in ((1,), (1, 2))
+            or self.status != "review"
+            or self.transactions
+            or self.line_items
+            or self.tables
+            or self.coverage
+            or self.storage_proposal
+        ):
+            raise ValueError(
+                "A passport requires an identity page, optional back, review and schema 1.1"
+            )
+        if self.document_type == "passport":
+            from .extract.passport.supplement import BACK_FIELDS
+
+            if len(self.pages) == 2 and not self.fields.get("back_passport_number"):
+                raise ValueError("A passport back requires matching number evidence")
+            for key, observation in self.fields.items():
+                if observation and any(
+                    span.page != (2 if key in BACK_FIELDS else 1)
+                    for span in (
+                        observation,
+                        *observation.additional_spans,
+                        *observation.candidates,
+                    )
+                ):
+                    raise ValueError("Passport evidence is on the wrong page")
         methods = {page.number: page.method for page in self.pages}
         if len(methods) != len(self.pages):
             raise ValueError("Page numbers must be unique")

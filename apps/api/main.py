@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import re
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -15,7 +16,15 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from starlette.datastructures import UploadFile
 from starlette.formparsers import MultiPartException, MultiPartParser
 
-from documind_extract import Edit, Review, ScanResult, rapidocr_ready, review_document
+from documind_extract import (
+    DOCUMENT_TYPES,
+    Edit,
+    Review,
+    ScanResult,
+    rapidocr_ready,
+    review_document,
+)
+from documind_extract.extract.classify import enabled_types
 
 from . import workers
 
@@ -29,6 +38,10 @@ HOST = re.compile(r"(?:localhost|127\.0\.0\.1|\[::1\])(?::[0-9]{1,5})?", re.I)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    config = os.environ.get("DOCUMIND_DOCUMENT_TYPES")
+    app.state.kinds = enabled_types(
+        [k.strip() for k in config.split(",")] if config is not None else None
+    )
     workers.prepare()
     app.state.ocr = rapidocr_ready()
     app.state.slot = asyncio.Lock()
@@ -102,6 +115,7 @@ async def live():
 async def ready(request: Request):
     return {
         "native": True,
+        "document_types": [k for k in DOCUMENT_TYPES if k in request.app.state.kinds],
         "rapidocr": request.app.state.ocr,
         "web": (WEB / "index.html").is_file(),
         "max_bytes": MAX_BYTES,
@@ -136,7 +150,7 @@ UPLOAD_SCHEMA = {
                         "file": {"type": "string", "format": "binary"},
                         "document_type": {
                             "type": "string",
-                            "enum": ["auto", "invoice", "bank_statement"],
+                            "enum": ["auto", *DOCUMENT_TYPES],
                         },
                         "ai": {"type": "string", "enum": ["off", "auto"]},
                         "locale": {"type": "string", "enum": ["en-US", "en-GB"]},
@@ -172,13 +186,15 @@ async def scan(request: Request, response: Response) -> ScanResult:
             kind, locale = form.get("document_type", "auto"), form.get("locale", "")
             if (
                 not isinstance(upload, UploadFile)
-                or kind not in ("auto", "invoice", "bank_statement")
+                or kind not in ("auto", *DOCUMENT_TYPES)
                 or ai not in ("off", "auto")
                 or locale not in ("", "en-US", "en-GB")
             ):
                 raise HTTPException(
-                    422, "Provide one invoice or bank statement and a supported date locale."
+                    422, "Provide one document, a supported document type and a valid date locale."
                 )
+            if kind != "auto" and kind not in request.app.state.kinds:
+                raise HTTPException(422, "This document type is disabled.")
             data = await upload.read(MAX_BYTES + 1)
         finally:
             await form.close()
@@ -212,7 +228,9 @@ class ReviewRequest(BaseModel):
 
 
 @app.post("/v1/validate")
-async def validate(payload: ReviewRequest) -> Review:
+async def validate(payload: ReviewRequest, request: Request) -> Review:
+    if payload.result.document_type not in request.app.state.kinds:
+        raise HTTPException(422, "This document type cannot be reviewed.")
     try:
         return review_document(payload.result, payload.edits)
     except (ArithmeticError, ValueError):
@@ -222,7 +240,9 @@ async def validate(payload: ReviewRequest) -> Review:
 
 
 @app.get("/demo/{sample}", include_in_schema=False)
-async def demo(sample: str):
+async def demo(sample: str, request: Request):
+    if ("bank_statement" if sample == "statement" else "invoice") not in request.app.state.kinds:
+        raise HTTPException(404)
     if sample not in ("conflict", "binding", "paid", "statement"):
         raise HTTPException(404)
     return FileResponse(SAMPLES / f"{sample}.pdf", media_type="application/pdf")

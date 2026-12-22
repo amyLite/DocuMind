@@ -18,6 +18,7 @@ def offline(event, args):
 sys.addaudithook(offline)
 import documind_extract  # noqa: E402
 from documind_extract import DocumentScanner, Edit, ScanResult, review_document  # noqa: E402
+from documind_extract.extract.passport.mrz import parse  # noqa: E402
 
 fixtures = Path(__file__).resolve().parent / "fixtures/synthetic"
 assert Path(documind_extract.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())
@@ -39,6 +40,14 @@ for module in (
 ):
     assert find_spec(module) is None, module
 assert ScanResult.model_json_schema(mode="serialization")
+assert DocumentScanner(allowed_document_types=["passport"]).allowed_document_types == {"passport"}
+assert all(
+    check.outcome == "pass"
+    for check in parse(
+        "P<UTOERIKSSON<<ANNA<MARIA<<<<<<<<<<<<<<<<<<<",
+        "L898902C36UTO7408122F1204159ZE184226B<<<<<10",
+    ).checks
+)
 manifest = Path(documind_extract.__file__).parent / "ocr/manifest.json"
 assert json.loads(manifest.read_bytes())["rapidocr"]["files"]
 scanner = DocumentScanner()
