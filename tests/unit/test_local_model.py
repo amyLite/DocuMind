@@ -79,3 +79,13 @@ def test_setup_checks_inference_and_releases_runtime(asset, monkeypatch, choices
     assert local_model.verified(asset)
     assert runtime.Llama.call_args.kwargs["model_path"] == str(asset)
     model.close.assert_called_once()
+
+
+def test_windows_probe_preserves_illegal_instruction_status(monkeypatch):
+    failure = OSError("unsupported CPU instruction")
+    failure.winerror = -1073741795
+    monkeypatch.setattr(local_model.sys, "platform", "win32")
+    monkeypatch.setattr(local_model, "main", Mock(side_effect=failure))
+    with pytest.raises(SystemExit) as exit_info:
+        local_model.run_setup()
+    assert exit_info.value.code == -1073741795

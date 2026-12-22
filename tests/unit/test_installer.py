@@ -68,3 +68,31 @@ def test_never_repurpose_nonempty_directory(tmp_path):
     (tmp_path / "invoice.txt").write_text("example")
     with pytest.raises(ValueError, match="empty directory"):
         installer.create_environment(tmp_path)
+
+
+@pytest.mark.parametrize("code", [0xC000001D, -1073741795])
+def test_windows_unsupported_instruction_rebuilds_only_runtime_and_rechecks(monkeypatch, code):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(installer.platform, "system", lambda: "Windows")
+    runner = Mock(side_effect=[subprocess.CalledProcessError(code, "probe"), None, None])
+    monkeypatch.setattr(subprocess, "run", runner)
+    installer.verify_runtime(Path("python.exe"))
+    first, build, retry = runner.call_args_list
+    assert first == retry
+    assert "--no-deps" in build.args[0]
+    assert installer.RUNTIME_SOURCE in build.args[0]
+    assert "-DGGML_NATIVE=OFF" in build.kwargs["env"]["CMAKE_ARGS"]
+    assert "-DGGML_AVX2=OFF" in build.kwargs["env"]["CMAKE_ARGS"]
+
+
+@pytest.mark.parametrize("system,code", [("Windows", 1), ("Linux", 0xC000001D)])
+def test_other_setup_failures_propagate_without_rebuild(monkeypatch, system, code):
+    from unittest.mock import Mock
+
+    monkeypatch.setattr(installer.platform, "system", lambda: system)
+    runner = Mock(side_effect=subprocess.CalledProcessError(code, "probe"))
+    monkeypatch.setattr(subprocess, "run", runner)
+    with pytest.raises(subprocess.CalledProcessError):
+        installer.verify_runtime(Path("python"))
+    assert runner.call_count == 1

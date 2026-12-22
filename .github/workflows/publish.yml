@@ -75,6 +75,7 @@ jobs:
   verify-setup:
     needs: build
     strategy:
+      fail-fast: false
       matrix:
         os: [windows-latest, ubuntu-latest, macos-15]
     runs-on: ${{ matrix.os }}

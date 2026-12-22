@@ -225,6 +225,12 @@ Pass `--venv PATH` to choose a destination.
 | Linux x64 or ARM64 | CPU | `~/.documind/venv/bin/documind --version` |
 | Apple Silicon macOS | Metal | `~/.documind/venv/bin/documind --version` |
 
+On Windows x64, if the prebuilt Qwen runtime uses an unsupported CPU
+instruction, setup retries with a portable build of the same version.
+This fallback requires Visual Studio Build Tools with **Desktop development
+with C++** and the Windows SDK. It reuses the verified model file. The
+standard SDK and OCR installations do not require this build.
+
 Intel Macs and native Windows ARM64 are outside this installer's supported
 targets. The lightweight pip install has separate platform requirements.
 

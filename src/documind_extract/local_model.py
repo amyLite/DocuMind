@@ -74,8 +74,23 @@ def main() -> None:
     print(f"Verified Qwen and local inference at {path}")
 
 
-if __name__ == "__main__":
+def run_setup() -> None:
+    from .installer import WINDOWS_ILLEGAL_INSTRUCTION
+
     try:
         main()
     except (OSError, HTTPException, ValueError, RuntimeError, ImportError) as exc:
+        # ctypes can turn a native Windows fault into OSError instead of
+        # terminating the child process. Preserve its status for the installer.
+        code = getattr(exc, "winerror", None)
+        if (
+            sys.platform == "win32"
+            and code is not None
+            and code & 0xFFFFFFFF == WINDOWS_ILLEGAL_INSTRUCTION
+        ):
+            raise SystemExit(WINDOWS_ILLEGAL_INSTRUCTION - (1 << 32)) from None
         raise SystemExit(f"Model setup failed: {exc}. Rerun the DocuMind installer.") from None
+
+
+if __name__ == "__main__":
+    run_setup()

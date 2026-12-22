@@ -287,6 +287,12 @@ destination. This environment is separate from a standard pip install.
 | Linux x64 or ARM64 | CPU | `~/.documind/venv/bin/documind --version` |
 | Apple Silicon macOS | Metal | `~/.documind/venv/bin/documind --version` |
 
+On Windows x64, if the prebuilt Qwen runtime uses an unsupported CPU
+instruction, setup retries with a portable build of the same version.
+This fallback requires Visual Studio Build Tools with **Desktop development
+with C++** and the Windows SDK. It reuses the verified model file. The
+standard SDK and OCR installations do not require this build.
+
 **Qwen is off by default.** In the environment created above, run
 `documind scan invoice.pdf --type invoice --ai auto` or use Python.
 

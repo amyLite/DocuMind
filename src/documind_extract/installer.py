@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import platform
 import subprocess
 import sys
@@ -14,6 +15,13 @@ from importlib.metadata import version
 from pathlib import Path
 
 RUNTIME = "llama-cpp-python==0.3.38"
+WINDOWS_ILLEGAL_INSTRUCTION = 0xC000001D
+RUNTIME_SOURCE = (
+    "https://files.pythonhosted.org/packages/6c/50/"
+    "e3eba8a25c3927659da15d80bdc3f5ce8692f4f7cda16eeabde5185e1164/"
+    "llama_cpp_python-0.3.38.tar.gz"
+    "#sha256=0570c9736b5e2a239b651da18687238eeba7fc2369dcdfd8cbb009dc1321e23f"
+)
 
 
 def backend(system: str, machine: str) -> str:
@@ -37,6 +45,46 @@ def create_environment(env: Path) -> Path:
             raise ValueError(f"{env} is not a virtual environment. Choose an empty directory.")
         venv.create(env, with_pip=True)
     return env / ("Scripts/python.exe" if sys.platform == "win32" else "bin/python")
+
+
+def verify_runtime(python: Path) -> None:
+    """Retry only an incompatible Windows CPU wheel, preserving verified weights."""
+    probe = [str(python), "-I", "-m", "documind_extract.local_model"]
+    try:
+        subprocess.run(probe, check=True)
+        return
+    except subprocess.CalledProcessError as exc:
+        if (
+            platform.system() != "Windows"
+            or exc.returncode & 0xFFFFFFFF != WINDOWS_ILLEGAL_INSTRUCTION
+        ):
+            raise
+    print(
+        "The Windows wheel used an unsupported CPU instruction. Building the same "
+        "runtime from source. This requires Visual Studio Build Tools with Desktop "
+        "development with C++ and the Windows SDK.",
+        flush=True,
+    )
+    flags = " ".join(
+        f"-DGGML_{feature}=OFF"
+        for feature in ("NATIVE", "SSE42", "AVX", "AVX2", "BMI2", "FMA", "F16C")
+    )
+    subprocess.run(
+        [
+            python,
+            "-I",
+            "-m",
+            "pip",
+            "install",
+            "--force-reinstall",
+            "--no-deps",
+            "--no-cache-dir",
+            RUNTIME_SOURCE,
+        ],
+        env={**os.environ, "CMAKE_ARGS": flags},
+        check=True,
+    )
+    subprocess.run(probe, check=True)
 
 
 def install(env: Path, sdk: list[str]) -> None:
@@ -65,7 +113,7 @@ def install(env: Path, sdk: list[str]) -> None:
         ],
         check=True,
     )
-    subprocess.run([python, "-I", "-m", "documind_extract.local_model"], check=True)
+    verify_runtime(python)
     print(f"Setup complete. Python environment: {env}")
     cli = python.with_name("documind.exe" if sys.platform == "win32" else "documind")
     print(f"DocuMind CLI: {cli}")
