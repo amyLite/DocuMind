@@ -22,23 +22,7 @@ concurrency:
 jobs:
   test:
     if: github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-      contents: read
-    steps:
-      - name: Verify all hosted CI results for the tested 0.1.0a4 source commit
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api repos/amyLite/DocuMind/actions/runs/51049546023 | jq -e '
-            .head_sha == "df91a3d6fd668c9fe673d673f79d5d0206a01f2d" and
-            .event == "push" and .head_branch == "main" and
-            .path == ".github/workflows/ci.yml" and .conclusion == "success"'
-          gh api repos/amyLite/DocuMind/actions/runs/51049546023/jobs | jq -e '
-            (.jobs | length == 5) and all(.jobs[]; .conclusion == "success") and
-            any(.jobs[]; .name == "contracts (macos-15, 3.11)")'
-
+    uses: ./.github/workflows/ci.yml
 
   build:
     needs: test
@@ -47,12 +31,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
-      - name: Permit only this release workflow to differ from tested code
-        run: |
-          test "$(git rev-parse HEAD^)" = df91a3d6fd668c9fe673d673f79d5d0206a01f2d
-          git diff --exit-code HEAD^ HEAD -- . ':(exclude).github/workflows/publish.yml'
-
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
@@ -71,29 +49,6 @@ jobs:
       - run: python -m build --outdir dist/pypi
       - run: python -m twine check --strict dist/pypi/*.whl dist/pypi/*.tar.gz
       - run: python -m benchmarks.artifacts dist/pypi
-      - name: Match both distributions and installer files tested on Apple Silicon
-        working-directory: dist/pypi
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          from hashlib import sha256
-          from zipfile import ZipFile
-          wheel = "documind_extract-0.1.0a4-py3-none-any.whl"
-          hashes = {
-              wheel: "e5e68a8d7f777ccdddf554922afe93f08355ba1bb36158620c3b80894f4923fb",
-              "documind_extract-0.1.0a4.tar.gz": "f961bc2a593438c5a4c51928d1e88b00d4bf11d746bb7dabb53a1cad4d97852c",
-          }
-          for name, digest in hashes.items():
-              if sha256(Path(name).read_bytes()).hexdigest() != digest:
-                  raise SystemExit(f"Unverified distribution: {name}")
-          with ZipFile("documind-setup.pyz") as setup:
-              if sorted(setup.namelist()) != ["__main__.py", wheel]:
-                  raise SystemExit("Unexpected installer contents")
-              if setup.read(wheel) != Path(wheel).read_bytes():
-                  raise SystemExit("Installer wheel differs")
-              if sha256(setup.read("__main__.py")).hexdigest() != "5a0e3bccc350b10d7af5e48f1da7d38973dbd03804ca6415a31b0f26ab4f8d38":
-                  raise SystemExit("Installer bootstrap differs")
-          PY
       - name: Test both distributions in fresh environments
         run: |
           for archive in dist/pypi/*.whl dist/pypi/*.tar.gz; do
@@ -122,7 +77,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest]
+        os: [windows-latest, ubuntu-latest, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
